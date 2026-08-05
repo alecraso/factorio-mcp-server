@@ -6,6 +6,7 @@ import { lookupRecipe, lookupPrototype, searchPrototype } from "./data-layer/ind
 import { lookupApi } from "./api-docs/index.js";
 import { decodeBlueprintString, encodeBlueprintString } from "./blueprint/codec.js";
 import { fetchBlueprintFromUrl } from "./blueprint/sources.js";
+import { listMods, getMod } from "./mod-portal/index.js";
 
 const server = new McpServer({
   name: "factorio-mcp-server",
@@ -171,6 +172,50 @@ server.registerTool(
       content: [{ type: "text", text: blueprintString }],
     };
   },
+);
+
+server.registerTool(
+  "list_mods",
+  {
+    title: "List mods",
+    description:
+      "Lists mods from the official Factorio mod portal (mods.factorio.com). `query` and " +
+      "`category` are best-effort, applied only to the fetched page of results (case-insensitive " +
+      "substring match for query) — the portal's real relevance-ranked search requires an " +
+      "authenticated factorio.com account, which this read-only tool intentionally doesn't use. " +
+      "Pass a larger pageSize for a better chance of matching what you're looking for.",
+    inputSchema: {
+      query: z.string().optional().describe("Best-effort substring filter against name/title/summary"),
+      category: z.string().optional().describe('Filter by exact category, e.g. "utilities"'),
+      namelist: z.array(z.string()).optional().describe("Return only these exact mod names"),
+      hideDeprecated: z.boolean().optional(),
+      factorioVersion: z.string().optional().describe('e.g. "2.1.12" — marks incompatible mods deprecated'),
+      sort: z.enum(["name", "created_at", "updated_at"]).optional(),
+      sortOrder: z.enum(["asc", "desc"]).optional(),
+      page: z.number().int().positive().optional(),
+      pageSize: z.union([z.number().int().positive(), z.literal("max")]).optional(),
+    },
+  },
+  async (options) => ({
+    content: [{ type: "text", text: JSON.stringify(await listMods(options), null, 2) }],
+  }),
+);
+
+server.registerTool(
+  "get_mod",
+  {
+    title: "Get mod",
+    description:
+      "Fetches details for a single mod from the mod portal by its exact name. Set full=true for " +
+      "changelog, full description, and complete release history; omit for the shorter summary.",
+    inputSchema: {
+      name: z.string().describe('Mod name (the "name" field, not the display title)'),
+      full: z.boolean().optional(),
+    },
+  },
+  async ({ name, full }) => ({
+    content: [{ type: "text", text: JSON.stringify(await getMod(name, full), null, 2) }],
+  }),
 );
 
 async function main() {
