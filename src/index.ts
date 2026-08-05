@@ -4,6 +4,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod";
 import { lookupRecipe, lookupPrototype, searchPrototype } from "./data-layer/index.js";
 import { summarizeRecipe } from "./data-layer/summary.js";
+import { calculateRatio } from "./data-layer/ratio.js";
 import { lookupApi } from "./api-docs/index.js";
 import { decodeBlueprintString, encodeBlueprintString } from "./blueprint/codec.js";
 import { fetchBlueprintFromUrl } from "./blueprint/sources.js";
@@ -241,6 +242,31 @@ server.registerTool(
   },
   async ({ name, full }) => ({
     content: [{ type: "text", text: JSON.stringify(await getMod(name, full), null, 2) }],
+  }),
+);
+
+server.registerTool(
+  "calculate_ratio",
+  {
+    title: "Calculate production ratio",
+    description:
+      "Production ratio for a single recipe at a target output rate: how many crafting machines " +
+      "are needed, and the resulting ingredient/byproduct consumption rates. Auto-picks the " +
+      "highest-crafting-speed compatible machine unless one is named. Module and beacon effects " +
+      "stack per Factorio's own rule (summed, then applied); beacon math uses the real per-count " +
+      "profile array from the beacon prototype, not an approximation. Single-recipe only for " +
+      "now — doesn't chain down through ingredient recipes. Normal quality only.",
+    inputSchema: {
+      recipeName: z.string().describe('Recipe internal name, e.g. "quantum-processor"'),
+      targetRatePerSecond: z.number().positive().describe("Desired output rate of the recipe's main product, per second"),
+      machineName: z.string().optional().describe("Crafting machine to use; auto-picked (highest crafting_speed) if omitted"),
+      moduleNames: z.array(z.string()).optional().describe("Modules slotted into the crafting machine"),
+      beaconCount: z.number().int().nonnegative().optional().describe("Beacons affecting each machine (uniform assumption)"),
+      beaconModuleName: z.string().optional().describe("Module slotted into each beacon; required if beaconCount > 0"),
+    },
+  },
+  async (options) => ({
+    content: [{ type: "text", text: JSON.stringify(await calculateRatio(options), null, 2) }],
   }),
 );
 
