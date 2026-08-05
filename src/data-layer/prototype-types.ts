@@ -51,6 +51,7 @@ export interface BeaconPrototypeShape {
 
 /** A single-item mining result, e.g. an ore. */
 export interface MinableResult {
+  type: string;
   name: string;
   amount?: number;
 }
@@ -64,10 +65,27 @@ export interface ResourcePrototypeShape {
     amount?: number;
     /** Multi-result shape, e.g. fluid vents/geysers (crude-oil, fluorine-vent, lithium-brine, sulfuric-acid-geyser). */
     results?: MinableResult[];
+    /** Extra fluid an ore consumes to mine, e.g. uranium-ore + sulfuric-acid. */
+    required_fluid?: string;
+    fluid_amount?: number;
   };
 }
 
 export interface MiningDrillPrototypeShape {
   resource_categories?: string[];
   mining_speed?: number;
+}
+
+/**
+ * Tiles carry a `fluid` field naming what an offshore pump draws from them
+ * — confirmed via the real dump (water/lava/heavy-oil/ammoniacal-solution
+ * tiles all set it), resolving what was previously an unverified inference.
+ */
+export interface TilePrototypeShape {
+  fluid?: string;
+}
+
+/** Any prototype with `pumping_speed` can draw a tile's fluid (offshore-pump in vanilla; kept generic for mods). */
+export interface FluidPumpPrototypeShape {
+  pumping_speed?: number;
 }

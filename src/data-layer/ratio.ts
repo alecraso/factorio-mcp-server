@@ -16,7 +16,7 @@ import type {
  * on secondary/byproduct results, e.g. a recipe's incidental fluid output).
  * Only the non-exempt portion gets multiplied; the exempt portion passes through.
  */
-function productivityAdjustedAmount(result: RecipeIngredientOrProduct, productivityBonus: number): number {
+export function productivityAdjustedAmount(result: RecipeIngredientOrProduct, productivityBonus: number): number {
   const exempt = result.ignored_by_productivity ?? 0;
   return (result.amount - exempt) * (1 + productivityBonus) + exempt;
 }
@@ -59,7 +59,7 @@ export interface CalculateRatioDeps {
 
 const defaultDeps: CalculateRatioDeps = { getDataRaw, getLocaleData };
 
-function lookupName(locale: LocaleData | null, name: string): string | null {
+export function lookupName(locale: LocaleData | null, name: string): string | null {
   if (!locale) return null;
   for (const type of ["item", "recipe", "entity", "tile", "technology", "fluid"]) {
     const value = locale[type]?.names?.[name];
@@ -89,7 +89,7 @@ function sumEffects(sources: (ModuleEffect | undefined)[]): { speed: number; pro
   return total;
 }
 
-function pickMachine(
+export function pickMachine(
   dataRaw: DataRaw,
   categories: string[],
 ): { type: string; name: string; prototype: CraftingMachinePrototypeShape } {
@@ -140,7 +140,7 @@ function findMachineByName(
  * itself doesn't consider either result "the" product) → a result literally
  * named the same as the recipe → the first listed result, as a last resort.
  */
-function resolveTargetResult(
+export function resolveTargetResult(
   results: RecipeIngredientOrProduct[],
   recipe: RecipePrototypeShape,
   recipeName: string,

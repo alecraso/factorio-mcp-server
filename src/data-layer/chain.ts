@@ -1,0 +1,495 @@
+import { getDataRaw, getLocaleData } from "./index.js";
+import {
+  getIngredientProducerIndex,
+  getResourceProducerIndex,
+  getResourceCategoryIndex,
+  getTileFluidIndex,
+  getPumpingCandidates,
+} from "./indexes.js";
+import { pickMachine, resolveTargetResult, lookupName, productivityAdjustedAmount } from "./ratio.js";
+import type { DataRaw, DataRawResult } from "./types.js";
+import type {
+  RecipeIngredientOrProduct,
+  RecipePrototypeShape,
+  MiningDrillPrototypeShape,
+  ResourcePrototypeShape,
+  FluidPumpPrototypeShape,
+} from "./prototype-types.js";
+
+const DEFAULT_MAX_DEPTH = 15;
+
+export interface CalculateProductionChainOptions {
+  recipeName: string;
+  targetRatePerSecond: number;
+  /** Which of the root recipe's results to target, for multi-result recipes. Same resolution as calculate_ratio. */
+  targetResultName?: string;
+  /** Safety guard against runaway/cyclic expansion. Default 15. */
+  maxDepth?: number;
+  /** Force a specific producing recipe for an ingredient, keyed by "type:name" (e.g. "fluid:petroleum-gas"), when more than one recipe produces it. */
+  recipeSelections?: Record<string, string>;
+}
+
+export interface ChainNodeMachine {
+  type: string;
+  name: string;
+  displayName: string | null;
+  speed: number;
+}
+
+export interface ChainNode {
+  key: string;
+  type: string;
+  name: string;
+  displayName: string | null;
+  /** Minimum depth from the root at which this node was first required — for grouping into a presentable build order. */
+  depth: number;
+  kind: "recipe" | "mining" | "pumping" | "unresolved" | "depth-limit";
+  /** Total demand for this node, aggregated across every branch that needs it — never duplicated per-branch. */
+  ratePerSecond: number;
+  recipeName?: string;
+  /** Other recipes that also produce this ingredient, not chosen — pass recipeSelections to override. */
+  alternateRecipes?: string[];
+  machine?: ChainNodeMachine;
+  cycleTimeSeconds?: number;
+  outputPerCycle?: number;
+  machinesNeededExact?: number;
+  machinesNeeded?: number;
+  /** Informational only — byproducts are not credited back against demand elsewhere in the chain. */
+  byproducts?: { type: string; name: string; ratePerSecond: number }[];
+  /** Keys of this node's ingredient nodes, for reconstructing structure from the flat list. */
+  childKeys: string[];
+  /** True if this node sits in a genuine cycle (rare — recycling recipes are already excluded) and its rate is a best-effort approximation, not an exact steady-state value. */
+  approximate?: true;
+}
+
+export interface ProductionChainResult {
+  recipe: string;
+  targetResult: string;
+  targetRatePerSecond: number;
+  /** Flat, root-first list — group by `depth` for a tiered build order. A node's `ratePerSecond` already sums demand across every branch that needs it. */
+  nodes: ChainNode[];
+  source: DataRawResult["source"];
+}
+
+export interface CalculateProductionChainDeps {
+  getDataRaw: typeof getDataRaw;
+  getLocaleData: typeof getLocaleData;
+}
+
+const defaultDeps: CalculateProductionChainDeps = { getDataRaw, getLocaleData };
+
+interface ChildEdge {
+  key: string;
+  type: string;
+  name: string;
+  amountPerCycle: number;
+}
+
+interface StructureNode {
+  key: string;
+  type: string;
+  name: string;
+  depth: number;
+  kind: ChainNode["kind"];
+  recipeName?: string;
+  alternateRecipes?: string[];
+  machine?: ChainNodeMachine;
+  cycleTimeSeconds: number;
+  outputPerCycle: number;
+  byproducts?: { type: string; name: string; amount: number }[];
+  children: ChildEdge[];
+}
+
+type RecipeNodeShape = Pick<
+  StructureNode,
+  "machine" | "cycleTimeSeconds" | "outputPerCycle" | "byproducts" | "children"
+>;
+
+/** Builds a recipe-backed node's producer shape for a specific recipe already resolved to a specific target result. */
+function buildRecipeNode(dataRaw: DataRaw, recipe: RecipePrototypeShape, target: RecipeIngredientOrProduct): RecipeNodeShape {
+  const categories = recipe.categories ?? [recipe.category ?? "crafting"];
+  const { type: machineType, name: machineName, prototype: machine } = pickMachine(dataRaw, categories);
+  const craftingSpeed = machine.crafting_speed ?? 1;
+  const baseEnergyRequired = recipe.energy_required ?? 0.5;
+  const productivity = machine.effect_receiver?.base_effect?.productivity ?? 0;
+  const cycleTimeSeconds = baseEnergyRequired / craftingSpeed;
+  const results = recipe.results ?? [];
+  const outputPerCycle = productivityAdjustedAmount(target, productivity);
+  const byproducts = results
+    .filter((r) => r !== target)
+    .map((r) => ({ type: r.type, name: r.name, amount: productivityAdjustedAmount(r, productivity) }));
+  const children: ChildEdge[] = (recipe.ingredients ?? []).map((ing) => ({
+    key: `${ing.type}:${ing.name}`,
+    type: ing.type,
+    name: ing.name,
+    amountPerCycle: ing.amount,
+  }));
+  return {
+    machine: { type: machineType, name: machineName, displayName: null, speed: craftingSpeed },
+    cycleTimeSeconds,
+    outputPerCycle,
+    byproducts,
+    children,
+  };
+}
+
+/**
+ * Ranks a candidate recipe for producing `targetName`, preferring ones
+ * where it's clearly the intended product rather than an incidental
+ * byproduct — this matters a lot here: picking a byproduct-only producer
+ * as an ingredient's default can create an artificial cycle back through
+ * that recipe's own ingredients (e.g. quantum-processor produces
+ * fluoroketone-hot as a byproduct but *consumes* fluoroketone-cold, which
+ * is itself made from fluoroketone-hot — a false loop that the real
+ * producer, the single-result "fluoroketone" recipe, doesn't have).
+ * Order: recipe named the same as the target > target is main_product >
+ * target is the recipe's only/first result > anything else (explicit
+ * byproduct — main_product set to something other than the target).
+ */
+function scoreProducerRecipe(recipe: RecipePrototypeShape, recipeName: string, targetName: string): number {
+  if (recipeName === targetName) return 3;
+  if (recipe.main_product) return recipe.main_product === targetName ? 2 : -1;
+  const results = recipe.results ?? [];
+  if (results.length <= 1 || results[0]?.name === targetName) return 1;
+  return 0;
+}
+
+function pickBestProducerRecipe(dataRaw: DataRaw, candidates: string[], targetName: string): string {
+  let best = candidates[0];
+  let bestScore = -Infinity;
+  for (const candidateName of candidates) {
+    const recipe = dataRaw.recipe?.[candidateName] as RecipePrototypeShape;
+    const score = scoreProducerRecipe(recipe, candidateName, targetName);
+    if (score > bestScore) {
+      bestScore = score;
+      best = candidateName;
+    }
+  }
+  return best;
+}
+
+function buildRecipeProducer(
+  dataRaw: DataRaw,
+  chosenName: string,
+  type: string,
+  name: string,
+  allCandidates: string[],
+): Pick<StructureNode, "kind" | "recipeName" | "alternateRecipes" | "machine" | "cycleTimeSeconds" | "outputPerCycle" | "byproducts" | "children"> {
+  const recipe = dataRaw.recipe?.[chosenName] as RecipePrototypeShape;
+  const target = (recipe.results ?? []).find((r) => r.type === type && r.name === name)!;
+  return {
+    kind: "recipe",
+    recipeName: chosenName,
+    alternateRecipes: allCandidates.filter((r) => r !== chosenName),
+    ...buildRecipeNode(dataRaw, recipe, target),
+  };
+}
+
+/**
+ * Resolves how a single ingredient (`type`:`name`) is produced. Priority:
+ * an explicit recipeSelections override > mining (when the name is a
+ * `resource` prototype — preferred over any recipe alternate, since raw
+ * resources sometimes also have a recipe "producer" that's really just
+ * barrel-filling/emptying logistics, e.g. crude-oil can come from a
+ * pumpjack *or* from emptying a crude-oil-barrel, and the barrel recipes
+ * for filling/emptying are mutually circular) > a producing recipe (see
+ * scoreProducerRecipe for how alternates are ranked) > a fluid pump
+ * reading a tile's `fluid` field > unresolved if none apply.
+ */
+function resolveProducer(
+  dataRaw: DataRaw,
+  type: string,
+  name: string,
+  recipeSelections: Record<string, string>,
+): Pick<StructureNode, "kind" | "recipeName" | "alternateRecipes" | "machine" | "cycleTimeSeconds" | "outputPerCycle" | "byproducts" | "children"> | null {
+  const key = `${type}:${name}`;
+  const producerRecipes = getIngredientProducerIndex(dataRaw).get(key) ?? [];
+  const forced = recipeSelections[key];
+  if (forced) {
+    if (!producerRecipes.includes(forced)) {
+      throw new Error(`recipeSelections["${key}"] = "${forced}" doesn't produce ${type}:${name}.`);
+    }
+    return buildRecipeProducer(dataRaw, forced, type, name, producerRecipes);
+  }
+
+  const resourceNames = getResourceProducerIndex(dataRaw).get(key) ?? [];
+  const resource = resourceNames.length > 0 ? (dataRaw.resource?.[resourceNames[0]] as ResourcePrototypeShape | undefined) : undefined;
+  if (resource?.minable) {
+    const category = resource.category ?? "basic-solid";
+    const drillCandidates = getResourceCategoryIndex(dataRaw).get(category) ?? [];
+    if (drillCandidates.length === 0) {
+      throw new Error(`No mining drill found for resource category "${category}" (resource "${name}").`);
+    }
+    let best: { type: string; name: string; prototype: MiningDrillPrototypeShape } | null = null;
+    for (const ref of drillCandidates) {
+      const prototype = dataRaw[ref.type]?.[ref.name] as MiningDrillPrototypeShape | undefined;
+      const speed = prototype?.mining_speed ?? 0;
+      if (!best || speed > (best.prototype.mining_speed ?? 0)) {
+        best = { ...ref, prototype: prototype ?? {} };
+      }
+    }
+    const drill = best!;
+    const miningSpeed = drill.prototype.mining_speed ?? 1;
+    const miningTime = resource.minable.mining_time ?? 1;
+    const cycleTimeSeconds = miningTime / miningSpeed;
+    const outputPerCycle = resource.minable.results
+      ? (resource.minable.results.find((r) => r.name === name)?.amount ?? 1)
+      : (resource.minable.amount ?? 1);
+    const children: ChildEdge[] = [];
+    if (resource.minable.required_fluid) {
+      children.push({
+        key: `fluid:${resource.minable.required_fluid}`,
+        type: "fluid",
+        name: resource.minable.required_fluid,
+        amountPerCycle: resource.minable.fluid_amount ?? 0,
+      });
+    }
+    return {
+      kind: "mining",
+      alternateRecipes: producerRecipes.length > 0 ? producerRecipes : undefined,
+      machine: { type: drill.type, name: drill.name, displayName: null, speed: miningSpeed },
+      cycleTimeSeconds,
+      outputPerCycle,
+      children,
+    };
+  }
+
+  if (producerRecipes.length > 0) {
+    const chosenName = pickBestProducerRecipe(dataRaw, producerRecipes, name);
+    return buildRecipeProducer(dataRaw, chosenName, type, name, producerRecipes);
+  }
+
+  if (type === "fluid") {
+    const tiles = getTileFluidIndex(dataRaw).get(name) ?? [];
+    if (tiles.length > 0) {
+      const pumps = getPumpingCandidates(dataRaw);
+      let best: { type: string; name: string; prototype: FluidPumpPrototypeShape } | null = null;
+      for (const ref of pumps) {
+        const prototype = dataRaw[ref.type]?.[ref.name] as FluidPumpPrototypeShape | undefined;
+        const speed = prototype?.pumping_speed ?? 0;
+        if (!best || speed > (best.prototype.pumping_speed ?? 0)) {
+          best = { ...ref, prototype: prototype ?? {} };
+        }
+      }
+      if (!best) {
+        throw new Error(`No fluid pump prototype found to draw "${name}" from tiles [${tiles.join(", ")}].`);
+      }
+      const pumpingSpeed = best.prototype.pumping_speed ?? 1;
+      return {
+        kind: "pumping",
+        machine: { type: best.type, name: best.name, displayName: null, speed: pumpingSpeed },
+        cycleTimeSeconds: 1,
+        outputPerCycle: pumpingSpeed,
+        children: [],
+      };
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Breadth-first discovery of the ingredient graph's structure (producers +
+ * edges), independent of any target rate. BFS (rather than DFS) matters
+ * here: a node reachable at a shallow depth via one branch must not get
+ * stuck depth-limited just because a *deeper* branch reached it first
+ * during a depth-first walk — processing level-by-level guarantees a node
+ * is always first discovered via its shortest path. `queued` tracks every
+ * key that's already been enqueued (root's initial children are pre-seeded
+ * by the caller) so a shared or cyclic edge back to an in-progress node is
+ * simply not re-enqueued — the edge itself is still recorded in its
+ * parent's `children`, and propagateDemand's cycle-breaking fallback
+ * handles resolving demand through it. This also means no separate
+ * ancestor-path cycle guard is needed: a key can only ever be enqueued
+ * once, so the walk is always finite.
+ */
+function discoverStructure(
+  dataRaw: DataRaw,
+  queue: { type: string; name: string; depth: number }[],
+  maxDepth: number,
+  recipeSelections: Record<string, string>,
+  nodes: Map<string, StructureNode>,
+  queued: Set<string>,
+): void {
+  while (queue.length > 0) {
+    const { type, name, depth } = queue.shift()!;
+    const key = `${type}:${name}`;
+
+    if (depth > maxDepth) {
+      nodes.set(key, { key, type, name, depth, kind: "depth-limit", cycleTimeSeconds: 1, outputPerCycle: 1, children: [] });
+      continue;
+    }
+
+    const producer = resolveProducer(dataRaw, type, name, recipeSelections);
+    if (!producer) {
+      nodes.set(key, { key, type, name, depth, kind: "unresolved", cycleTimeSeconds: 1, outputPerCycle: 1, children: [] });
+      continue;
+    }
+
+    nodes.set(key, { key, type, name, depth, ...producer });
+    for (const child of producer.children) {
+      const childKey = `${child.type}:${child.name}`;
+      if (queued.has(childKey)) continue;
+      queued.add(childKey);
+      queue.push({ type: child.type, name: child.name, depth: depth + 1 });
+    }
+  }
+}
+
+/**
+ * Propagates the target rate down through the structure via Kahn's
+ * topological sort: a node's demand is only finalized once every parent
+ * that needs it has been processed, so a shared ingredient's total across
+ * branches is a single sum, not a per-branch duplicate.
+ *
+ * `discoverStructure`'s "enqueue once" rule stops the graph walk itself
+ * from recursing forever, but a genuine cycle in the data (e.g. two
+ * recipes that are each other's ingredient — excluding recycling recipes
+ * removes the main source of this, but not every possible one) still has
+ * no node with in-degree 0, so
+ * Kahn's queue would stall with those nodes — and everything gated behind
+ * them — never processed. When that happens, this force-processes one
+ * remaining node using whatever demand it has accumulated so far (an
+ * approximation for a cyclic quantity, flagged via the returned
+ * `approximate` set) to break the deadlock and keep going, rather than
+ * silently dropping the rest of the graph from the output.
+ */
+function propagateDemand(
+  rootKey: string,
+  targetRate: number,
+  nodes: Map<string, StructureNode>,
+): { demand: Map<string, number>; order: string[]; approximate: Set<string> } {
+  const inDegree = new Map<string, number>();
+  for (const node of nodes.values()) {
+    for (const child of node.children) {
+      inDegree.set(child.key, (inDegree.get(child.key) ?? 0) + 1);
+    }
+  }
+
+  const demand = new Map<string, number>();
+  demand.set(rootKey, targetRate);
+  const queue: string[] = [rootKey];
+  const order: string[] = [];
+  const processed = new Set<string>();
+  const approximate = new Set<string>();
+
+  while (order.length < nodes.size) {
+    if (queue.length === 0) {
+      const stuck = [...nodes.keys()].find((k) => !processed.has(k));
+      if (stuck === undefined) break;
+      approximate.add(stuck);
+      queue.push(stuck);
+    }
+    const key = queue.shift()!;
+    if (processed.has(key)) continue;
+    processed.add(key);
+    order.push(key);
+    const node = nodes.get(key)!;
+    const nodeDemand = demand.get(key) ?? 0;
+    const cyclesPerSecond = node.outputPerCycle > 0 ? nodeDemand / node.outputPerCycle : 0;
+    for (const child of node.children) {
+      const contribution = cyclesPerSecond * child.amountPerCycle;
+      demand.set(child.key, (demand.get(child.key) ?? 0) + contribution);
+      const remaining = (inDegree.get(child.key) ?? 1) - 1;
+      inDegree.set(child.key, remaining);
+      if (remaining <= 0 && !processed.has(child.key)) queue.push(child.key);
+    }
+  }
+
+  return { demand, order, approximate };
+}
+
+/**
+ * Expands a recipe's ingredients recursively down through their own
+ * producing recipes (or mining drills / fluid pumps for raw resources),
+ * aggregating demand for any ingredient shared across branches into a
+ * single total rather than duplicating it per branch. Recycling recipes
+ * are excluded from the producer index entirely, sidestepping the cyclic
+ * complexity they'd otherwise introduce; any other cycle (or a chain
+ * deeper than maxDepth) is cut and flagged rather than recursed forever.
+ *
+ * Every level auto-picks its own crafting machine / mining drill / pump —
+ * same as calculate_ratio with no machine override — so this deliberately
+ * doesn't support per-level modules or beacons; use calculate_ratio for
+ * tuning an individual recipe. Byproducts are reported per node but not
+ * credited back against demand elsewhere in the chain.
+ */
+export async function calculateProductionChain(
+  options: CalculateProductionChainOptions,
+  deps: CalculateProductionChainDeps = defaultDeps,
+): Promise<ProductionChainResult> {
+  const { dataRaw, source } = await deps.getDataRaw();
+  const locale = await deps.getLocaleData().catch(() => null);
+
+  const recipe = dataRaw.recipe?.[options.recipeName] as RecipePrototypeShape | undefined;
+  if (!recipe) {
+    throw new Error(`No recipe found named "${options.recipeName}".`);
+  }
+  const results = recipe.results ?? [];
+  const target = resolveTargetResult(results, recipe, options.recipeName, options.targetResultName);
+  const rootKey = `${target.type}:${target.name}`;
+  const recipeSelections = options.recipeSelections ?? {};
+  const maxDepth = options.maxDepth ?? DEFAULT_MAX_DEPTH;
+
+  const structureNodes = new Map<string, StructureNode>();
+  const queued = new Set<string>([rootKey]);
+  // Root is pinned to the caller's chosen recipe rather than whatever
+  // resolveProducer's own default would pick for this ingredient.
+  const rootShape = buildRecipeNode(dataRaw, recipe, target);
+  structureNodes.set(rootKey, {
+    key: rootKey,
+    type: target.type,
+    name: target.name,
+    depth: 0,
+    kind: "recipe",
+    recipeName: options.recipeName,
+    alternateRecipes: (getIngredientProducerIndex(dataRaw).get(rootKey) ?? []).filter((r) => r !== options.recipeName),
+    ...rootShape,
+  });
+  const initialQueue = rootShape.children
+    .filter((child) => {
+      const childKey = `${child.type}:${child.name}`;
+      if (queued.has(childKey)) return false;
+      queued.add(childKey);
+      return true;
+    })
+    .map((child) => ({ type: child.type, name: child.name, depth: 1 }));
+  discoverStructure(dataRaw, initialQueue, maxDepth, recipeSelections, structureNodes, queued);
+
+  const { demand, order, approximate } = propagateDemand(rootKey, options.targetRatePerSecond, structureNodes);
+
+  const nodes: ChainNode[] = order.map((key) => {
+    const s = structureNodes.get(key)!;
+    const nodeDemand = demand.get(key) ?? 0;
+    const cyclesPerSecond = s.outputPerCycle > 0 ? nodeDemand / s.outputPerCycle : 0;
+    const machinesNeededExact = cyclesPerSecond * s.cycleTimeSeconds;
+    const hasProducer = s.kind === "recipe" || s.kind === "mining" || s.kind === "pumping";
+    return {
+      key: s.key,
+      type: s.type,
+      name: s.name,
+      displayName: lookupName(locale, s.name),
+      depth: s.depth,
+      kind: s.kind,
+      ratePerSecond: nodeDemand,
+      recipeName: s.recipeName,
+      alternateRecipes: s.alternateRecipes && s.alternateRecipes.length > 0 ? s.alternateRecipes : undefined,
+      machine: s.machine ? { ...s.machine, displayName: lookupName(locale, s.machine.name) } : undefined,
+      cycleTimeSeconds: hasProducer ? s.cycleTimeSeconds : undefined,
+      outputPerCycle: hasProducer ? s.outputPerCycle : undefined,
+      machinesNeededExact: hasProducer ? machinesNeededExact : undefined,
+      machinesNeeded: hasProducer ? Math.ceil(machinesNeededExact) : undefined,
+      byproducts: s.byproducts?.map((b) => ({ type: b.type, name: b.name, ratePerSecond: b.amount * cyclesPerSecond })),
+      childKeys: s.children.map((c) => c.key),
+      approximate: approximate.has(key) ? true : undefined,
+    };
+  });
+
+  return {
+    recipe: options.recipeName,
+    targetResult: target.name,
+    targetRatePerSecond: options.targetRatePerSecond,
+    nodes,
+    source,
+  };
+}

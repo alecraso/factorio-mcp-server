@@ -1,4 +1,5 @@
 import type { DataRaw } from "./types.js";
+import type { RecipePrototypeShape, TilePrototypeShape, ResourcePrototypeShape } from "./prototype-types.js";
 
 export interface CraftingMachineRef {
   type: string;
@@ -6,16 +7,17 @@ export interface CraftingMachineRef {
 }
 
 /**
- * category -> every prototype (of any type — assembling-machine, furnace,
- * rocket-silo, etc.) that declares `crafting_categories` including it.
- * Scans every type generically rather than hardcoding which types count as
- * "crafting machines", since data.raw has no single unified type for that.
+ * Generic "category -> every prototype declaring it" scan, used for both
+ * `crafting_categories` (assembling-machine/furnace/rocket-silo) and
+ * `resource_categories` (mining-drill) — data.raw has no single unified
+ * type for "machine that can process category X", so this scans every
+ * prototype type rather than hardcoding which types count.
  */
-export function buildCraftingCategoryIndex(dataRaw: DataRaw): Map<string, CraftingMachineRef[]> {
+function buildCategoryIndex(dataRaw: DataRaw, field: string): Map<string, CraftingMachineRef[]> {
   const index = new Map<string, CraftingMachineRef[]>();
   for (const [type, bucket] of Object.entries(dataRaw)) {
     for (const [name, proto] of Object.entries(bucket)) {
-      const categories = (proto as { crafting_categories?: unknown }).crafting_categories;
+      const categories = (proto as Record<string, unknown>)[field];
       if (!Array.isArray(categories)) continue;
       for (const category of categories) {
         if (typeof category !== "string") continue;
@@ -23,6 +25,104 @@ export function buildCraftingCategoryIndex(dataRaw: DataRaw): Map<string, Crafti
         list.push({ type, name });
         index.set(category, list);
       }
+    }
+  }
+  return index;
+}
+
+/**
+ * category -> every prototype (of any type — assembling-machine, furnace,
+ * rocket-silo, etc.) that declares `crafting_categories` including it.
+ */
+export function buildCraftingCategoryIndex(dataRaw: DataRaw): Map<string, CraftingMachineRef[]> {
+  return buildCategoryIndex(dataRaw, "crafting_categories");
+}
+
+/** resource category (e.g. "basic-solid", "basic-fluid") -> every mining-drill declaring it. */
+export function buildResourceCategoryIndex(dataRaw: DataRaw): Map<string, CraftingMachineRef[]> {
+  return buildCategoryIndex(dataRaw, "resource_categories");
+}
+
+/**
+ * fluid name -> every tile prototype whose `fluid` field names it — the
+ * set of tiles an offshore pump (or any `pumping_speed` prototype) can draw
+ * that fluid from. Confirmed via the real dump: water/lava/heavy-oil/
+ * ammoniacal-solution tiles all set this field.
+ */
+export function buildTileFluidIndex(dataRaw: DataRaw): Map<string, string[]> {
+  const index = new Map<string, string[]>();
+  for (const [name, proto] of Object.entries(dataRaw.tile ?? {})) {
+    const fluid = (proto as TilePrototypeShape).fluid;
+    if (!fluid) continue;
+    const list = index.get(fluid) ?? [];
+    list.push(name);
+    index.set(fluid, list);
+  }
+  return index;
+}
+
+/** Every prototype (of any type) with a `pumping_speed` field — candidates for pumping a tile fluid. */
+export function buildPumpingCandidates(dataRaw: DataRaw): CraftingMachineRef[] {
+  const candidates: CraftingMachineRef[] = [];
+  for (const [type, bucket] of Object.entries(dataRaw)) {
+    for (const [name, proto] of Object.entries(bucket)) {
+      if (typeof (proto as Record<string, unknown>).pumping_speed === "number") {
+        candidates.push({ type, name });
+      }
+    }
+  }
+  return candidates;
+}
+
+/**
+ * "type:name" (of a mined result) -> every resource prototype name that
+ * produces it. A resource's own prototype name doesn't always match what
+ * it yields — fluorine-vent produces "fluorine", sulfuric-acid-geyser
+ * produces "sulfuric-acid" — so this scans `minable.result`/`minable.results`
+ * rather than assuming the resource is named the same as its output.
+ */
+export function buildResourceProducerIndex(dataRaw: DataRaw): Map<string, string[]> {
+  const index = new Map<string, string[]>();
+  for (const [resourceName, resource] of Object.entries(dataRaw.resource ?? {})) {
+    const { minable } = resource as ResourcePrototypeShape;
+    if (!minable) continue;
+    const resultRefs = minable.results
+      ? minable.results.map((r) => ({ type: r.type, name: r.name }))
+      : minable.result
+        ? [{ type: "item", name: minable.result }]
+        : [];
+    for (const { type, name } of resultRefs) {
+      const key = `${type}:${name}`;
+      const list = index.get(key) ?? [];
+      list.push(resourceName);
+      index.set(key, list);
+    }
+  }
+  return index;
+}
+
+/**
+ * "type:name" (of a recipe result) -> every recipe name that produces it,
+ * excluding recycling recipes (categories includes "recycling") to sidestep
+ * the cyclic-dependency complexity they'd otherwise introduce into a
+ * full-chain resolver. Built by scanning every recipe's `results`, not by
+ * name-matching — most fluids (and some items) are produced by a recipe
+ * with a different name (fluoroketone-cold <- fluoroketone-cooling,
+ * petroleum-gas <- four different recipes).
+ */
+export function buildIngredientProducerIndex(dataRaw: DataRaw): Map<string, string[]> {
+  const index = new Map<string, string[]>();
+  for (const [recipeName, recipe] of Object.entries(dataRaw.recipe ?? {})) {
+    const { categories, results } = recipe as RecipePrototypeShape;
+    if (categories?.includes("recycling")) continue;
+    // A handful of internal recipes (e.g. "recipe-unknown") set `results: {}`
+    // instead of an array — skip anything that isn't actually a list.
+    if (!Array.isArray(results)) continue;
+    for (const result of results) {
+      const key = `${result.type}:${result.name}`;
+      const list = index.get(key) ?? [];
+      list.push(recipeName);
+      index.set(key, list);
     }
   }
   return index;
@@ -57,6 +157,11 @@ export function buildRecipeUnlockIndex(dataRaw: DataRaw): Map<string, string[]> 
 // re-scan all ~250 prototype types every time.
 const craftingCategoryIndexCache = new WeakMap<DataRaw, Map<string, CraftingMachineRef[]>>();
 const recipeUnlockIndexCache = new WeakMap<DataRaw, Map<string, string[]>>();
+const resourceCategoryIndexCache = new WeakMap<DataRaw, Map<string, CraftingMachineRef[]>>();
+const tileFluidIndexCache = new WeakMap<DataRaw, Map<string, string[]>>();
+const pumpingCandidatesCache = new WeakMap<DataRaw, CraftingMachineRef[]>();
+const ingredientProducerIndexCache = new WeakMap<DataRaw, Map<string, string[]>>();
+const resourceProducerIndexCache = new WeakMap<DataRaw, Map<string, string[]>>();
 
 export function getCraftingCategoryIndex(dataRaw: DataRaw): Map<string, CraftingMachineRef[]> {
   let index = craftingCategoryIndexCache.get(dataRaw);
@@ -72,6 +177,51 @@ export function getRecipeUnlockIndex(dataRaw: DataRaw): Map<string, string[]> {
   if (!index) {
     index = buildRecipeUnlockIndex(dataRaw);
     recipeUnlockIndexCache.set(dataRaw, index);
+  }
+  return index;
+}
+
+export function getResourceCategoryIndex(dataRaw: DataRaw): Map<string, CraftingMachineRef[]> {
+  let index = resourceCategoryIndexCache.get(dataRaw);
+  if (!index) {
+    index = buildResourceCategoryIndex(dataRaw);
+    resourceCategoryIndexCache.set(dataRaw, index);
+  }
+  return index;
+}
+
+export function getTileFluidIndex(dataRaw: DataRaw): Map<string, string[]> {
+  let index = tileFluidIndexCache.get(dataRaw);
+  if (!index) {
+    index = buildTileFluidIndex(dataRaw);
+    tileFluidIndexCache.set(dataRaw, index);
+  }
+  return index;
+}
+
+export function getPumpingCandidates(dataRaw: DataRaw): CraftingMachineRef[] {
+  let candidates = pumpingCandidatesCache.get(dataRaw);
+  if (!candidates) {
+    candidates = buildPumpingCandidates(dataRaw);
+    pumpingCandidatesCache.set(dataRaw, candidates);
+  }
+  return candidates;
+}
+
+export function getIngredientProducerIndex(dataRaw: DataRaw): Map<string, string[]> {
+  let index = ingredientProducerIndexCache.get(dataRaw);
+  if (!index) {
+    index = buildIngredientProducerIndex(dataRaw);
+    ingredientProducerIndexCache.set(dataRaw, index);
+  }
+  return index;
+}
+
+export function getResourceProducerIndex(dataRaw: DataRaw): Map<string, string[]> {
+  let index = resourceProducerIndexCache.get(dataRaw);
+  if (!index) {
+    index = buildResourceProducerIndex(dataRaw);
+    resourceProducerIndexCache.set(dataRaw, index);
   }
   return index;
 }

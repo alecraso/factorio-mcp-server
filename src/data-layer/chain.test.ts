@@ -1,0 +1,274 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { calculateProductionChain, type CalculateProductionChainDeps, type ChainNode } from "./chain.js";
+import type { DataRaw, DataRawResult } from "./types.js";
+
+const SOURCE: DataRawResult["source"] = {
+  kind: "live",
+  factorioVersion: "2.1.12",
+  mods: [],
+  dumpedAt: "2026-08-05T00:00:00.000Z",
+};
+
+// widget <- gear (shared by two branches, aggregated) + plate (mined ore)
+// gear <- plate + screw
+// screw <- plate
+// plate <- ore (mined, "ore-patch" resource named differently than its output)
+// water <- tile-pumped (offshore-pump-equivalent)
+// Also: a genuine two-recipe cycle (loopy-a <-> loopy-b) to exercise the
+// cycle-breaking fallback, and a byproduct trap (decoy-recipe produces
+// "trap" as a byproduct while also consuming it — the real producer is
+// "trap-recipe", named the same as the ingredient) to exercise alternate
+// selection avoiding an artificial cycle.
+const DATA_RAW: DataRaw = {
+  recipe: {
+    widget: {
+      categories: ["crafting"],
+      ingredients: [
+        { type: "item", name: "gear", amount: 2 },
+        { type: "item", name: "plate", amount: 1 },
+      ],
+      results: [{ type: "item", name: "widget", amount: 1 }],
+      energy_required: 1,
+    },
+    gear: {
+      categories: ["crafting"],
+      ingredients: [
+        { type: "item", name: "plate", amount: 1 },
+        { type: "item", name: "screw", amount: 2 },
+      ],
+      results: [{ type: "item", name: "gear", amount: 1 }],
+      energy_required: 1,
+    },
+    screw: {
+      categories: ["crafting"],
+      ingredients: [{ type: "item", name: "plate", amount: 1 }],
+      results: [{ type: "item", name: "screw", amount: 4 }],
+      energy_required: 1,
+    },
+    plate: {
+      categories: ["smelting"],
+      ingredients: [{ type: "item", name: "ore", amount: 1 }],
+      results: [{ type: "item", name: "plate", amount: 1 }],
+      energy_required: 1,
+    },
+    // Byproduct trap: "decoy-recipe" produces "trap" as a byproduct while
+    // consuming "trap" itself as an ingredient — a real producer
+    // ("trap-recipe", named the same as the target) also exists and should
+    // be preferred, avoiding the artificial cycle decoy-recipe would cause.
+    "trap-recipe": {
+      categories: ["crafting"],
+      ingredients: [{ type: "item", name: "plate", amount: 1 }],
+      results: [{ type: "item", name: "trap", amount: 1 }],
+      energy_required: 1,
+    },
+    "decoy-recipe": {
+      categories: ["crafting"],
+      ingredients: [{ type: "item", name: "trap", amount: 1 }],
+      results: [
+        { type: "item", name: "gadget", amount: 1 },
+        { type: "item", name: "trap", amount: 1 },
+      ],
+      main_product: "gadget",
+      energy_required: 1,
+    },
+    // A genuine two-recipe cycle strictly between loop-a and loop-b, entered
+    // via a single edge from loop-entry (root) — mirroring the real
+    // fluoroketone-hot/cold deadlock shape: loop-a has two parents
+    // (loop-entry and loopy-b), loop-b has only one (loopy-a), so loop-a's
+    // in-degree never reaches 0 without loopy-b processing first, which
+    // itself needs loop-a first. No name-based or main_product signal
+    // exists to avoid this — it's a true structural cycle.
+    "loop-entry": {
+      categories: ["crafting"],
+      ingredients: [{ type: "item", name: "loop-a", amount: 1 }],
+      results: [{ type: "item", name: "loop-entry", amount: 1 }],
+      energy_required: 1,
+    },
+    "loopy-a": {
+      categories: ["crafting"],
+      ingredients: [{ type: "item", name: "loop-b", amount: 1 }],
+      results: [{ type: "item", name: "loop-a", amount: 1 }],
+      energy_required: 1,
+    },
+    "loopy-b": {
+      categories: ["crafting"],
+      ingredients: [{ type: "item", name: "loop-a", amount: 1 }],
+      results: [{ type: "item", name: "loop-b", amount: 1 }],
+      energy_required: 1,
+    },
+  },
+  "assembling-machine": {
+    "assembler-1": { crafting_speed: 1, crafting_categories: ["crafting"], module_slots: 0, allowed_effects: [] },
+  },
+  furnace: {
+    "furnace-1": { crafting_speed: 1, crafting_categories: ["smelting"], module_slots: 0, allowed_effects: [] },
+  },
+  resource: {
+    // Resource prototype deliberately named differently than its output,
+    // mirroring the real fluorine-vent -> "fluorine" mismatch.
+    "ore-patch": {
+      category: "basic-solid",
+      minable: { mining_time: 2, result: "ore" },
+    },
+  },
+  "mining-drill": {
+    drill: { resource_categories: ["basic-solid"], mining_speed: 1 },
+  },
+  tile: {
+    "water-tile": { fluid: "water" },
+  },
+  "offshore-pump": {
+    pump: { pumping_speed: 5 },
+  },
+};
+
+function deps(dataRaw: DataRaw = DATA_RAW): CalculateProductionChainDeps {
+  return {
+    getDataRaw: async () => ({ dataRaw, source: SOURCE }),
+    getLocaleData: async () => null,
+  };
+}
+
+function byKey(nodes: ChainNode[], key: string) {
+  const node = nodes.find((n) => n.key === key);
+  assert.ok(node, `expected a node for ${key}`);
+  return node!;
+}
+
+test("expands a recipe down through its ingredients' own producing recipes", async () => {
+  const result = await calculateProductionChain({ recipeName: "widget", targetRatePerSecond: 1 }, deps());
+  const keys = result.nodes.map((n) => n.key);
+  assert.deepEqual(keys.sort(), ["item:gear", "item:ore", "item:plate", "item:screw", "item:widget"].sort());
+});
+
+test("aggregates demand for an ingredient shared across branches into a single total, not per-branch", async () => {
+  // plate is needed directly by widget (1/craft) and indirectly via gear (1/craft) and screw (1/craft per 4 screws).
+  const result = await calculateProductionChain({ recipeName: "widget", targetRatePerSecond: 1 }, deps());
+  const plate = byKey(result.nodes, "item:plate");
+  // widget: 1 widget/s needs 2 gear/s + 1 plate/s.
+  // gear: 2 gear/s needs 2 plate/s + 4 screw/s.
+  // screw: 4 screw/s needs 1 plate/s (4 screws per craft, 1 plate per craft).
+  // total plate demand = 1 (widget) + 2 (gear) + 1 (screw) = 4/s, a single aggregated node — not three separate ones.
+  assert.ok(Math.abs(plate.ratePerSecond - 4) < 1e-9);
+  assert.equal(result.nodes.filter((n) => n.key === "item:plate").length, 1);
+});
+
+test("resolves raw ore via a mining-drill leaf even when the resource prototype is named differently than its output", async () => {
+  const result = await calculateProductionChain({ recipeName: "widget", targetRatePerSecond: 1 }, deps());
+  const ore = byKey(result.nodes, "item:ore");
+  assert.equal(ore.kind, "mining");
+  assert.equal(ore.machine?.name, "drill");
+});
+
+test("prefers a recipe where the target is main_product/first-result over one where it's a mere byproduct, avoiding an artificial cycle", async () => {
+  const result = await calculateProductionChain({ recipeName: "trap-recipe", targetRatePerSecond: 1 }, deps());
+  // If this ever picked "decoy-recipe" as trap's producer it would create trap -> decoy-recipe -> trap, a cycle.
+  assert.equal(result.nodes.length, 3); // item:trap (root) + item:plate + item:ore
+  const trap = byKey(result.nodes, "item:trap");
+  assert.equal(trap.kind, "recipe");
+  assert.equal(trap.recipeName, "trap-recipe");
+});
+
+test("breaks a genuine cycle rather than dropping the nodes gated behind it, flagging the break as approximate", async () => {
+  const result = await calculateProductionChain({ recipeName: "loop-entry", targetRatePerSecond: 1 }, deps());
+  const keys = result.nodes.map((n) => n.key).sort();
+  assert.deepEqual(keys, ["item:loop-a", "item:loop-b", "item:loop-entry"]);
+  assert.equal(result.nodes.some((n) => n.approximate), true);
+});
+
+test("resolves a tile-pumped fluid (no resource prototype) via the highest-pumping_speed pump candidate", async () => {
+  const dataRaw: DataRaw = {
+    ...DATA_RAW,
+    recipe: {
+      ...DATA_RAW.recipe,
+      "water-user": {
+        categories: ["crafting"],
+        ingredients: [{ type: "fluid", name: "water", amount: 10 }],
+        results: [{ type: "item", name: "water-user", amount: 1 }],
+        energy_required: 1,
+      },
+    },
+  };
+  const result = await calculateProductionChain({ recipeName: "water-user", targetRatePerSecond: 1 }, deps(dataRaw));
+  const water = byKey(result.nodes, "fluid:water");
+  assert.equal(water.kind, "pumping");
+  assert.equal(water.machine?.name, "pump");
+  assert.equal(water.outputPerCycle, 5);
+});
+
+test("respects an explicit recipeSelections override even when a mining/pumping option would otherwise win by default", async () => {
+  const dataRaw: DataRaw = {
+    ...DATA_RAW,
+    recipe: {
+      ...DATA_RAW.recipe,
+      "ore-from-recipe": {
+        categories: ["crafting"],
+        ingredients: [{ type: "item", name: "plate", amount: 1 }],
+        results: [{ type: "item", name: "ore", amount: 2 }],
+        energy_required: 1,
+      },
+    },
+  };
+  const result = await calculateProductionChain(
+    { recipeName: "widget", targetRatePerSecond: 1, recipeSelections: { "item:ore": "ore-from-recipe" } },
+    deps(dataRaw),
+  );
+  const ore = byKey(result.nodes, "item:ore");
+  assert.equal(ore.kind, "recipe");
+  assert.equal(ore.recipeName, "ore-from-recipe");
+});
+
+test("throws when recipeSelections names a recipe that doesn't actually produce the ingredient", async () => {
+  await assert.rejects(
+    () =>
+      calculateProductionChain(
+        { recipeName: "widget", targetRatePerSecond: 1, recipeSelections: { "item:ore": "gear" } },
+        deps(),
+      ),
+    /doesn't produce item:ore/,
+  );
+});
+
+test("flags an ingredient with no recipe or resource producer as unresolved rather than throwing", async () => {
+  const dataRaw: DataRaw = {
+    ...DATA_RAW,
+    recipe: {
+      ...DATA_RAW.recipe,
+      "mystery-user": {
+        categories: ["crafting"],
+        ingredients: [{ type: "item", name: "mystery", amount: 1 }],
+        results: [{ type: "item", name: "mystery-user", amount: 1 }],
+        energy_required: 1,
+      },
+    },
+  };
+  const result = await calculateProductionChain({ recipeName: "mystery-user", targetRatePerSecond: 1 }, deps(dataRaw));
+  const mystery = byKey(result.nodes, "item:mystery");
+  assert.equal(mystery.kind, "unresolved");
+  assert.equal(mystery.machine, undefined);
+});
+
+test("stops expanding beyond maxDepth, flagging the cutoff node rather than recursing forever", async () => {
+  const result = await calculateProductionChain({ recipeName: "widget", targetRatePerSecond: 1, maxDepth: 1 }, deps());
+  // depth 1 = gear/plate; ore (depth 2) should be cut off.
+  const ore = byKey(result.nodes, "item:ore");
+  assert.equal(ore.kind, "depth-limit");
+});
+
+test("reports byproducts informationally without crediting them back against demand elsewhere", async () => {
+  const result = await calculateProductionChain({ recipeName: "decoy-recipe", targetRatePerSecond: 1 }, deps());
+  const decoy = byKey(result.nodes, "item:gadget");
+  assert.equal(decoy.byproducts?.[0]?.name, "trap");
+  assert.ok(Math.abs((decoy.byproducts?.[0]?.ratePerSecond ?? 0) - 1) < 1e-9);
+  // trap's own demand (as an ingredient of decoy-recipe itself) should NOT be reduced by its own byproduct credit.
+  const trap = byKey(result.nodes, "item:trap");
+  assert.ok(Math.abs(trap.ratePerSecond - 1) < 1e-9);
+});
+
+test("throws a clear error for an unknown root recipe", async () => {
+  await assert.rejects(
+    () => calculateProductionChain({ recipeName: "not-a-real-recipe", targetRatePerSecond: 1 }, deps()),
+    /No recipe found named "not-a-real-recipe"/,
+  );
+});

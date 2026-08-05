@@ -5,6 +5,7 @@ import { z } from "zod";
 import { lookupRecipe, lookupPrototype, searchPrototype } from "./data-layer/index.js";
 import { summarizeRecipe } from "./data-layer/summary.js";
 import { calculateRatio } from "./data-layer/ratio.js";
+import { calculateProductionChain } from "./data-layer/chain.js";
 import { lookupApi } from "./api-docs/index.js";
 import { decodeBlueprintString, encodeBlueprintString } from "./blueprint/codec.js";
 import { fetchBlueprintFromUrl } from "./blueprint/sources.js";
@@ -275,6 +276,48 @@ server.registerTool(
   },
   async (options) => ({
     content: [{ type: "text", text: JSON.stringify(await calculateRatio(options), null, 2) }],
+  }),
+);
+
+server.registerTool(
+  "calculate_production_chain",
+  {
+    title: "Calculate full production chain",
+    description:
+      "Expands a recipe's ingredients recursively down through their own producing recipes (or " +
+      "mining drills / fluid pumps for raw resources) to a target output rate — e.g. \"1 Foundation/sec\" " +
+      "resolved all the way down to raw ores and fluids, not just the direct ingredient list. Returns a " +
+      "flat, root-first list of nodes; group by each node's `depth` for a tiered build order. A shared " +
+      "ingredient needed by more than one branch (e.g. an intermediate used in two different products) " +
+      "is a single aggregated node with its total rate summed across every branch, never duplicated per " +
+      "branch. Every level auto-picks its own machine/drill/pump the same way calculate_ratio does with " +
+      "no machine override, so this doesn't support per-level modules or beacons — use calculate_ratio " +
+      "for tuning a specific recipe once you know which one matters. Recycling recipes are excluded " +
+      "entirely from ingredient resolution to avoid the cyclic complexity they'd introduce; when an " +
+      "ingredient has more than one non-recycling producer recipe, one is auto-picked (preferring the " +
+      "one where it's the main product, not an incidental byproduct) and the rest are listed under " +
+      "`alternateRecipes` — pass recipeSelections to force a specific one. A node with `kind: " +
+      "\"unresolved\"` has no known recipe or resource producer in the data (e.g. Gleba's yumako, which " +
+      "is farmed rather than crafted or mined). Rare genuine cycles elsewhere in the data are broken " +
+      "with a best-effort rate and flagged `approximate: true` rather than silently dropped.",
+    inputSchema: {
+      recipeName: z.string().describe('Recipe internal name, e.g. "foundation"'),
+      targetRatePerSecond: z.number().positive().describe("Desired output rate of the targeted result, per second"),
+      targetResultName: z
+        .string()
+        .optional()
+        .describe("Which of the root recipe's results to target, for multi-result recipes; auto-resolved if omitted"),
+      maxDepth: z.number().int().positive().optional().describe("Safety guard against runaway/cyclic expansion. Default 15"),
+      recipeSelections: z
+        .record(z.string(), z.string())
+        .optional()
+        .describe(
+          'Force a specific producing recipe for an ingredient, keyed by "type:name" (e.g. "fluid:petroleum-gas"), when more than one recipe produces it',
+        ),
+    },
+  },
+  async (options) => ({
+    content: [{ type: "text", text: JSON.stringify(await calculateProductionChain(options), null, 2) }],
   }),
 );
 
