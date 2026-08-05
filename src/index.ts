@@ -4,6 +4,8 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod";
 import { lookupRecipe, lookupPrototype, searchPrototype } from "./data-layer/index.js";
 import { lookupApi } from "./api-docs/index.js";
+import { decodeBlueprintString, encodeBlueprintString } from "./blueprint/codec.js";
+import { fetchBlueprintFromUrl } from "./blueprint/sources.js";
 
 const server = new McpServer({
   name: "factorio-mcp-server",
@@ -106,6 +108,67 @@ server.registerTool(
     const result = await lookupApi(name);
     return {
       content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
+    };
+  },
+);
+
+server.registerTool(
+  "fetch_blueprint",
+  {
+    title: "Fetch blueprint",
+    description:
+      "Fetches a blueprint string from a supported hosting site URL (factorioprints.com, " +
+      "factoriobin.com) and decodes it into JSON. For a raw blueprint string you already have, " +
+      "use decode_blueprint instead.",
+    inputSchema: {
+      url: z.string().describe("A factorioprints.com or factoriobin.com blueprint page URL"),
+    },
+  },
+  async ({ url }) => {
+    const { blueprintString, site } = await fetchBlueprintFromUrl(url);
+    const decoded = decodeBlueprintString(blueprintString);
+    return {
+      content: [{ type: "text", text: JSON.stringify({ site, decoded }, null, 2) }],
+    };
+  },
+);
+
+server.registerTool(
+  "decode_blueprint",
+  {
+    title: "Decode blueprint",
+    description:
+      "Decodes a raw Factorio blueprint string (the kind copied from in-game, starting with a " +
+      "version digit) into its JSON representation.",
+    inputSchema: {
+      blueprintString: z.string().describe("Raw blueprint string, e.g. starting with \"0eNq...\""),
+    },
+  },
+  async ({ blueprintString }) => {
+    const decoded = decodeBlueprintString(blueprintString);
+    return {
+      content: [{ type: "text", text: JSON.stringify(decoded, null, 2) }],
+    };
+  },
+);
+
+server.registerTool(
+  "encode_blueprint",
+  {
+    title: "Encode blueprint",
+    description:
+      "Encodes a blueprint JSON object (with a top-level \"blueprint\" or \"blueprint_book\" key) " +
+      "into a raw Factorio blueprint string that can be pasted into the game.",
+    inputSchema: {
+      blueprint: z
+        .record(z.string(), z.unknown())
+        .describe('Blueprint JSON, e.g. { "blueprint": { ... } } or { "blueprint_book": { ... } }'),
+    },
+  },
+  async ({ blueprint }) => {
+    const blueprintString = encodeBlueprintString(blueprint);
+    return {
+      content: [{ type: "text", text: blueprintString }],
     };
   },
 );
