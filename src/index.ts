@@ -3,6 +3,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import { lookupRecipe, lookupPrototype, searchPrototype } from "./data-layer/index.js";
+import { lookupApi } from "./api-docs/index.js";
 
 const server = new McpServer({
   name: "factorio-mcp-server",
@@ -83,6 +84,28 @@ server.registerTool(
     const { source, matches } = await searchPrototype(name);
     return {
       content: [{ type: "text", text: JSON.stringify({ source, matches }, null, 2) }],
+    };
+  },
+);
+
+server.registerTool(
+  "lookup_api",
+  {
+    title: "Lookup API docs",
+    description:
+      "Look up a Factorio Lua API name (a LuaXxx runtime class, a runtime concept, a prototype " +
+      'type like "RecipePrototype", or a prototype helper type) across the official runtime-api.json ' +
+      "and prototype-api.json docs from lua-api.factorio.com. A name can appear in more than one " +
+      "section; all matches are returned, tagged with which doc/section each came from and the " +
+      "Factorio version those docs reflect.",
+    inputSchema: {
+      name: z.string().describe('API name, e.g. "LuaEntity", "RecipePrototype", "ItemIDAndCount"'),
+    },
+  },
+  async ({ name }) => {
+    const result = await lookupApi(name);
+    return {
+      content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
     };
   },
 );
