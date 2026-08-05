@@ -1,9 +1,9 @@
 import { spawn } from "node:child_process";
-import { mkdtemp, mkdir, writeFile, readFile, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, writeFile, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FactorioInstall } from "./install.js";
-import type { DataRaw, ModRef } from "./types.js";
+import type { DataRaw, LocaleData, ModRef } from "./types.js";
 
 export interface DumpResult {
   dataRaw: DataRaw;
@@ -66,19 +66,13 @@ export async function getFactorioVersionQuick(install: FactorioInstall): Promise
   return match[1];
 }
 
-/**
- * Runs `factorio --dump-data` in an isolated write-data directory so it never
- * contends for the user-data lock held by an already-running game session
- * (confirmed necessary: the default write-data dir holds an exclusive
- * `.lock` file while the game is open). Optionally points --mod-directory at
- * the user's real mods folder (read-only, no lock) so the dump reflects
- * their actually-enabled mods rather than vanilla+expansion only.
- */
-export async function dumpDataRaw(
+async function withIsolatedWriteData<T>(
   install: FactorioInstall,
-  options: DumpOptions = {},
-): Promise<DumpResult> {
-  const timeoutMs = options.timeoutMs ?? 60_000;
+  options: DumpOptions,
+  extraArgs: string[],
+  timeoutMs: number,
+  readResult: (writeDataDir: string, stdout: string) => Promise<T>,
+): Promise<T> {
   const workDir = await mkdtemp(join(tmpdir(), "factorio-mcp-dump-"));
   const writeDataDir = join(workDir, "write-data");
   const configPath = join(workDir, "config.ini");
@@ -92,28 +86,81 @@ export async function dumpDataRaw(
 
     const args = ["--config", configPath];
     if (options.modDirectory) args.push("--mod-directory", options.modDirectory);
-    args.push("--dump-data");
+    args.push(...extraArgs);
 
     const { stdout } = await runFactorio(install.binaryPath, args, timeoutMs);
-
-    const versionMatch = VERSION_LINE.exec(stdout);
-    if (!versionMatch) {
-      throw new Error("Could not determine Factorio version from --dump-data output.");
-    }
-    const factorioVersion = versionMatch[1];
-
-    const mods: ModRef[] = [];
-    for (const match of stdout.matchAll(MOD_LOAD_LINE)) {
-      if (match[1] === "core") continue;
-      mods.push({ name: match[1], version: match[2] });
-    }
-
-    const dumpPath = join(writeDataDir, "script-output", "data-raw-dump.json");
-    const raw = await readFile(dumpPath, "utf8");
-    const dataRaw = JSON.parse(raw) as DataRaw;
-
-    return { dataRaw, factorioVersion, mods };
+    return await readResult(writeDataDir, stdout);
   } finally {
     await rm(workDir, { recursive: true, force: true });
   }
+}
+
+function parseVersionAndMods(stdout: string): { factorioVersion: string; mods: ModRef[] } {
+  const versionMatch = VERSION_LINE.exec(stdout);
+  if (!versionMatch) {
+    throw new Error("Could not determine Factorio version from dump output.");
+  }
+  const mods: ModRef[] = [];
+  for (const match of stdout.matchAll(MOD_LOAD_LINE)) {
+    if (match[1] === "core") continue;
+    mods.push({ name: match[1], version: match[2] });
+  }
+  return { factorioVersion: versionMatch[1], mods };
+}
+
+/**
+ * Runs `factorio --dump-data` in an isolated write-data directory so it never
+ * contends for the user-data lock held by an already-running game session
+ * (confirmed necessary: the default write-data dir holds an exclusive
+ * `.lock` file while the game is open). Optionally points --mod-directory at
+ * the user's real mods folder (read-only, no lock) so the dump reflects
+ * their actually-enabled mods rather than vanilla+expansion only.
+ */
+export async function dumpDataRaw(
+  install: FactorioInstall,
+  options: DumpOptions = {},
+): Promise<DumpResult> {
+  const timeoutMs = options.timeoutMs ?? 60_000;
+  return withIsolatedWriteData(install, options, ["--dump-data"], timeoutMs, async (writeDataDir, stdout) => {
+    const { factorioVersion, mods } = parseVersionAndMods(stdout);
+    const dumpPath = join(writeDataDir, "script-output", "data-raw-dump.json");
+    const raw = await readFile(dumpPath, "utf8");
+    const dataRaw = JSON.parse(raw) as DataRaw;
+    return { dataRaw, factorioVersion, mods };
+  });
+}
+
+/**
+ * Runs `factorio --dump-prototype-locale` — a separate invocation from
+ * --dump-data (confirmed: combining both flags in one run only produces the
+ * data.raw dump, not the locale files), since display names/descriptions
+ * live in mod locale files rather than data.raw itself. Writes one
+ * `<type>-locale.json` per prototype type to script-output; this merges all
+ * of them into a single map keyed by that type name.
+ */
+export async function dumpPrototypeLocale(
+  install: FactorioInstall,
+  options: DumpOptions = {},
+): Promise<LocaleData> {
+  const timeoutMs = options.timeoutMs ?? 60_000;
+  return withIsolatedWriteData(
+    install,
+    options,
+    ["--dump-prototype-locale"],
+    timeoutMs,
+    async (writeDataDir) => {
+      const outputDir = join(writeDataDir, "script-output");
+      const files = (await readdir(outputDir)).filter((f) => f.endsWith("-locale.json"));
+
+      const locale: LocaleData = {};
+      await Promise.all(
+        files.map(async (file) => {
+          const type = file.replace(/-locale\.json$/, "");
+          const raw = await readFile(join(outputDir, file), "utf8");
+          locale[type] = JSON.parse(raw) as LocaleData[string];
+        }),
+      );
+      return locale;
+    },
+  );
 }

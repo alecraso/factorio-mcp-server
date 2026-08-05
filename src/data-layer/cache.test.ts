@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { cacheKey, readCachedDump, writeCachedDump } from "./cache.js";
-import type { DataRawResult } from "./types.js";
+import { cacheKey, readCachedDump, writeCachedDump, readCachedLocale, writeCachedLocale } from "./cache.js";
+import type { DataRawResult, LocaleData } from "./types.js";
 
 let cacheHome: string;
 let originalXdgCacheHome: string | undefined;
@@ -53,4 +53,20 @@ test("writeCachedDump then readCachedDump round-trips the result", async () => {
   const roundTripped = await readCachedDump(key);
 
   assert.deepEqual(roundTripped, result);
+});
+
+test("readCachedLocale returns null when nothing is cached yet", async () => {
+  assert.equal(await readCachedLocale("nonexistent-key"), null);
+});
+
+test("writeCachedLocale then readCachedLocale round-trips the result", async () => {
+  const key = cacheKey("2.1.12", []);
+  const locale: LocaleData = {
+    item: { names: { foundation: "Foundation" }, descriptions: { foundation: "Engineered." } },
+  };
+
+  await writeCachedLocale(key, locale);
+  const roundTripped = await readCachedLocale(key);
+
+  assert.deepEqual(roundTripped, locale);
 });

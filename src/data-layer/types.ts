@@ -21,3 +21,12 @@ export interface DataRawResult {
   source: DataSourceInfo;
   dataRaw: DataRaw;
 }
+
+/**
+ * Output of `--dump-prototype-locale`: one entry per prototype-type locale
+ * file (item, recipe, entity, tile, technology, ...), each with display
+ * names/descriptions keyed by prototype name. Unlike data.raw, this text
+ * doesn't live in data.raw itself — it's resolved from mod locale files at
+ * dump time, which is exactly why this needs its own dump/cache pass.
+ */
+export type LocaleData = Record<string, { names: Record<string, string>; descriptions: Record<string, string> }>;

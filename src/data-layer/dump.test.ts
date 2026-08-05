@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { detectFactorioInstall } from "./install.js";
-import { dumpDataRaw, getFactorioVersionQuick } from "./dump.js";
+import { dumpDataRaw, dumpPrototypeLocale, getFactorioVersionQuick } from "./dump.js";
 
 // Deliberately not mocked: this runs the real `factorio --dump-data` against
 // whatever install is actually on the machine (see install.ts/README), and
@@ -31,4 +31,11 @@ test("dumpDataRaw produces real, correct recipe and beacon prototype data", { sk
   // the ratio calculator ticket) to real prototype data, not memory.
   const beacon = result.dataRaw.beacon?.beacon as { distribution_effectivity: number };
   assert.equal(beacon.distribution_effectivity, 1.5);
+});
+
+test("dumpPrototypeLocale produces real, correct display text", { skip }, async () => {
+  const locale = await dumpPrototypeLocale(install!);
+
+  assert.equal(locale.item?.names?.foundation, "Foundation");
+  assert.match(locale.item?.descriptions?.foundation ?? "", /heat shielding/);
 });

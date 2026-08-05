@@ -3,6 +3,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import { lookupRecipe, lookupPrototype, searchPrototype } from "./data-layer/index.js";
+import { summarizeRecipe } from "./data-layer/summary.js";
 import { lookupApi } from "./api-docs/index.js";
 import { decodeBlueprintString, encodeBlueprintString } from "./blueprint/codec.js";
 import { fetchBlueprintFromUrl } from "./blueprint/sources.js";
@@ -38,7 +39,10 @@ server.registerTool(
     title: "Lookup recipe",
     description:
       "Look up a Factorio recipe by internal name and return its raw prototype data " +
-      "(ingredients, results, category, etc.), tagged with which Factorio version/mods it reflects.",
+      "(ingredients, results, category, etc.), tagged with which Factorio version/mods it reflects. " +
+      "For a curated, human-readable view (description, Made in, Unlocked by, Recycling recipe — " +
+      "matching the in-game Factoriopedia panel), use summarize_recipe instead; this tool is for " +
+      "when the full raw prototype is actually needed.",
     inputSchema: {
       name: z.string().describe('Recipe internal name, e.g. "iron-gear-wheel"'),
     },
@@ -47,6 +51,28 @@ server.registerTool(
     const { source, recipe } = await lookupRecipe(name);
     return {
       content: [{ type: "text", text: JSON.stringify({ source, recipe }, null, 2) }],
+    };
+  },
+);
+
+server.registerTool(
+  "summarize_recipe",
+  {
+    title: "Summarize recipe",
+    description:
+      "Curated, Factoriopedia-style view of a Factorio recipe: display name, description, " +
+      "ingredients/products, crafting time, which buildings it can be made in, what technology " +
+      "unlocks it, its recycling recipe (if any), and — for items that place a tile — what tiles " +
+      "it can be placed on. Cross-references data.raw and locale data so the caller doesn't have " +
+      "to. Prefer this over lookup_recipe/lookup_prototype for everyday recipe questions.",
+    inputSchema: {
+      name: z.string().describe('Recipe internal name, e.g. "foundation"'),
+    },
+  },
+  async ({ name }) => {
+    const summary = await summarizeRecipe(name);
+    return {
+      content: [{ type: "text", text: JSON.stringify(summary, null, 2) }],
     };
   },
 );

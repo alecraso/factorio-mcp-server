@@ -1,17 +1,30 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { detectFactorioInstall } from "./install.js";
-import { dumpDataRaw, getFactorioVersionQuick } from "./dump.js";
+import { detectFactorioInstall, type FactorioInstall } from "./install.js";
+import { dumpDataRaw, dumpPrototypeLocale, getFactorioVersionQuick } from "./dump.js";
 import { getEnabledModsQuick } from "./mods.js";
-import { cacheKey, readCachedDump, writeCachedDump } from "./cache.js";
+import {
+  cacheKey,
+  readCachedDump,
+  writeCachedDump,
+  readCachedLocale,
+  writeCachedLocale,
+} from "./cache.js";
 import { loadStaticFallback } from "./static-fallback.js";
-import type { DataRawResult } from "./types.js";
+import type { DataRawResult, LocaleData } from "./types.js";
 
 const DEFAULT_MOD_DIRECTORY = join(homedir(), "Library", "Application Support", "factorio", "mods");
 
 let cached: DataRawResult | null = null;
+let cachedLocale: LocaleData | null = null;
 
-async function loadLive(): Promise<DataRawResult | null> {
+interface LiveContext {
+  install: FactorioInstall;
+  modDirectory: string | undefined;
+  key: string;
+}
+
+async function resolveLiveContext(): Promise<LiveContext | null> {
   const install = detectFactorioInstall();
   if (!install) return null;
 
@@ -20,15 +33,20 @@ async function loadLive(): Promise<DataRawResult | null> {
   const modDirectory = process.platform === "darwin" ? DEFAULT_MOD_DIRECTORY : undefined;
 
   // Cheap pre-check (~50ms) so an unchanged install hits the on-disk cache
-  // instead of paying for a full --dump-data run (several seconds) on every
-  // process start.
+  // instead of paying for a full dump run (several seconds) every time.
   const quickVersion = await getFactorioVersionQuick(install);
   const quickMods = modDirectory ? await getEnabledModsQuick(modDirectory, quickVersion) : [];
-  const quickKey = cacheKey(quickVersion, quickMods);
-  const quickHit = await readCachedDump(quickKey);
+  return { install, modDirectory, key: cacheKey(quickVersion, quickMods) };
+}
+
+async function loadLive(): Promise<DataRawResult | null> {
+  const ctx = await resolveLiveContext();
+  if (!ctx) return null;
+
+  const quickHit = await readCachedDump(ctx.key);
   if (quickHit) return quickHit;
 
-  const dump = await dumpDataRaw(install, { modDirectory });
+  const dump = await dumpDataRaw(ctx.install, { modDirectory: ctx.modDirectory });
   const key = cacheKey(dump.factorioVersion, dump.mods);
 
   const result: DataRawResult = {
@@ -73,6 +91,34 @@ export async function getDataRaw(): Promise<DataRawResult> {
 
 export function invalidateDataRaw(): void {
   cached = null;
+  cachedLocale = null;
+}
+
+/**
+ * Best-effort display names/descriptions for the current data source.
+ * Returns null when there's no live install to pull locale text from (e.g.
+ * the static fallback, which doesn't vendor locale data either) — callers
+ * should treat this as "no description available", not an error.
+ */
+export async function getLocaleData(): Promise<LocaleData | null> {
+  if (cachedLocale) return cachedLocale;
+
+  const { source } = await getDataRaw();
+  if (source.kind !== "live") return null;
+
+  const ctx = await resolveLiveContext();
+  if (!ctx) return null;
+
+  const quickHit = await readCachedLocale(ctx.key);
+  if (quickHit) {
+    cachedLocale = quickHit;
+    return cachedLocale;
+  }
+
+  const locale = await dumpPrototypeLocale(ctx.install, { modDirectory: ctx.modDirectory });
+  await writeCachedLocale(ctx.key, locale);
+  cachedLocale = locale;
+  return cachedLocale;
 }
 
 export async function lookupPrototype(
