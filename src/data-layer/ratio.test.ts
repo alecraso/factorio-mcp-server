@@ -25,6 +25,29 @@ const DATA_RAW: DataRaw = {
       ],
       energy_required: 10,
     },
+    // Mirrors kovarex-enrichment-process: two results, neither named the
+    // same as the recipe, disambiguated only by main_product.
+    "dual-output": {
+      categories: ["crafting-with-fluid"],
+      ingredients: [{ type: "item", name: "iron-plate", amount: 1 }],
+      results: [
+        { type: "item", name: "product-a", amount: 2 },
+        { type: "item", name: "product-b", amount: 3 },
+      ],
+      main_product: "product-b",
+      energy_required: 5,
+    },
+    // No main_product and no result named the same as the recipe — should
+    // fall back to the first-listed result as a last resort.
+    "dual-output-no-main": {
+      categories: ["crafting-with-fluid"],
+      ingredients: [],
+      results: [
+        { type: "item", name: "alpha", amount: 5 },
+        { type: "item", name: "beta", amount: 7 },
+      ],
+      energy_required: 5,
+    },
   },
   "assembling-machine": {
     "slow-machine": {
@@ -186,6 +209,35 @@ test("throws when beaconCount is set without a beaconModuleName", async () => {
   await assert.rejects(
     () => calculateRatio({ recipeName: "widget", targetRatePerSecond: 1, beaconCount: 2 }, deps()),
     /beaconModuleName is required/,
+  );
+});
+
+test("resolves the target result via main_product when set", async () => {
+  const result = await calculateRatio({ recipeName: "dual-output", targetRatePerSecond: 1 }, deps());
+  assert.equal(result.targetResult, "product-b");
+});
+
+test("falls back to the first-listed result when there's no main_product or same-name result", async () => {
+  const result = await calculateRatio({ recipeName: "dual-output-no-main", targetRatePerSecond: 1 }, deps());
+  assert.equal(result.targetResult, "alpha");
+});
+
+test("targetResultName overrides main_product", async () => {
+  const result = await calculateRatio(
+    { recipeName: "dual-output", targetRatePerSecond: 1, targetResultName: "product-a" },
+    deps(),
+  );
+  assert.equal(result.targetResult, "product-a");
+});
+
+test("throws a clear error when targetResultName doesn't match any result", async () => {
+  await assert.rejects(
+    () =>
+      calculateRatio(
+        { recipeName: "dual-output", targetRatePerSecond: 1, targetResultName: "not-a-real-result" },
+        deps(),
+      ),
+    /has no result named "not-a-real-result"/,
   );
 });
 

@@ -255,10 +255,18 @@ server.registerTool(
       "highest-crafting-speed compatible machine unless one is named. Module and beacon effects " +
       "stack per Factorio's own rule (summed, then applied); beacon math uses the real per-count " +
       "profile array from the beacon prototype, not an approximation. Single-recipe only for " +
-      "now — doesn't chain down through ingredient recipes. Normal quality only.",
+      "now — doesn't chain down through ingredient recipes. Normal quality only. For recipes with " +
+      "more than one result (e.g. kovarex-enrichment-process producing both uranium-235 and " +
+      "uranium-238), the target rate applies to the recipe's main_product by default, or the " +
+      "result literally named the same as the recipe, or otherwise its first-listed result — check " +
+      "the returned targetResult, or pass targetResultName to be explicit.",
     inputSchema: {
       recipeName: z.string().describe('Recipe internal name, e.g. "quantum-processor"'),
-      targetRatePerSecond: z.number().positive().describe("Desired output rate of the recipe's main product, per second"),
+      targetRatePerSecond: z.number().positive().describe("Desired output rate of the targeted result, per second"),
+      targetResultName: z
+        .string()
+        .optional()
+        .describe("Which result to target the rate against, for multi-result recipes; auto-resolved if omitted"),
       machineName: z.string().optional().describe("Crafting machine to use; auto-picked (highest crafting_speed) if omitted"),
       moduleNames: z.array(z.string()).optional().describe("Modules slotted into the crafting machine"),
       beaconCount: z.number().int().nonnegative().optional().describe("Beacons affecting each machine (uniform assumption)"),

@@ -24,6 +24,8 @@ function productivityAdjustedAmount(result: RecipeIngredientOrProduct, productiv
 export interface CalculateRatioOptions {
   recipeName: string;
   targetRatePerSecond: number;
+  /** Which result to target the rate against, for multi-result recipes. Defaults per resolveTargetResult(). */
+  targetResultName?: string;
   machineName?: string;
   moduleNames?: string[];
   beaconCount?: number;
@@ -32,6 +34,8 @@ export interface CalculateRatioOptions {
 
 export interface RatioResult {
   recipe: string;
+  /** The result name the rate was actually computed against — check this for multi-result recipes. */
+  targetResult: string;
   targetRatePerSecond: number;
   machine: { type: string; name: string; displayName: string | null; craftingSpeed: number; autoSelected: boolean };
   modules: string[];
@@ -128,6 +132,40 @@ function findMachineByName(
   );
 }
 
+/**
+ * Which result a target rate applies to, for recipes with more than one
+ * result. Resolution order: an explicit `targetResultName` from the caller
+ * → the recipe's own `main_product` (when set and non-empty — it's `''` on
+ * some multi-result recipes like kovarex-enrichment-process, where the game
+ * itself doesn't consider either result "the" product) → a result literally
+ * named the same as the recipe → the first listed result, as a last resort.
+ */
+function resolveTargetResult(
+  results: RecipeIngredientOrProduct[],
+  recipe: RecipePrototypeShape,
+  recipeName: string,
+  targetResultName: string | undefined,
+): RecipeIngredientOrProduct {
+  if (targetResultName) {
+    const match = results.find((r) => r.name === targetResultName);
+    if (!match) {
+      throw new Error(`Recipe "${recipeName}" has no result named "${targetResultName}".`);
+    }
+    return match;
+  }
+  if (recipe.main_product) {
+    const match = results.find((r) => r.name === recipe.main_product);
+    if (match) return match;
+  }
+  const sameNameResult = results.find((r) => r.name === recipeName);
+  if (sameNameResult) return sameNameResult;
+  const first = results[0];
+  if (!first) {
+    throw new Error(`Recipe "${recipeName}" has no results to target a rate for.`);
+  }
+  return first;
+}
+
 function validateModules(
   moduleNames: string[],
   dataRaw: DataRaw,
@@ -164,6 +202,10 @@ function validateModules(
  * real per-machine-count `profile` array from the beacon prototype rather
  * than the `1.5×√n` approximation, since profile captures Wube's exact
  * rounding — see beacon.ts research notes / Ticket 6.
+ *
+ * For multi-result recipes, the target rate applies to whichever result
+ * resolves per resolveTargetResult() unless `targetResultName` says
+ * otherwise — check `targetResult` on the returned RatioResult.
  *
  * Deliberately single-recipe (not a full recursive chain) and
  * normal-quality only for v1 — see Ticket 6 for what a follow-up would add.
@@ -223,10 +265,7 @@ export async function calculateRatio(
   const craftCycleTimeSeconds = baseEnergyRequired / (craftingSpeed * Math.max(1 + effects.speed, 0.01));
 
   const results = recipe.results ?? [];
-  const primaryResult = results.find((r) => r.name === options.recipeName) ?? results[0];
-  if (!primaryResult) {
-    throw new Error(`Recipe "${options.recipeName}" has no results to target a rate for.`);
-  }
+  const primaryResult = resolveTargetResult(results, recipe, options.recipeName, options.targetResultName);
   const outputPerCycle = productivityAdjustedAmount(primaryResult, effects.productivity);
   const ratePerMachine = outputPerCycle / craftCycleTimeSeconds;
 
@@ -247,6 +286,7 @@ export async function calculateRatio(
 
   return {
     recipe: options.recipeName,
+    targetResult: primaryResult.name,
     targetRatePerSecond: options.targetRatePerSecond,
     machine: {
       type: machineType,
