@@ -89,3 +89,18 @@ export interface TilePrototypeShape {
 export interface FluidPumpPrototypeShape {
   pumping_speed?: number;
 }
+
+/**
+ * The map-gen fields that determine what actually spawns on a planet.
+ * `autoplace_settings.entity.settings`/`.tile.settings` are keyed by the
+ * entity/tile names placed there — the keys are what matter, not the
+ * (mod-defined, often empty) per-name override values.
+ */
+export interface PlanetPrototypeShape {
+  map_gen_settings?: {
+    autoplace_settings?: {
+      entity?: { settings?: Record<string, unknown> };
+      tile?: { settings?: Record<string, unknown> };
+    };
+  };
+}

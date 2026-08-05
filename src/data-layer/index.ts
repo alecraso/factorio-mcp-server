@@ -143,13 +143,44 @@ export async function lookupRecipe(name: string): Promise<{ source: DataRawResul
   return { source, recipe };
 }
 
+export interface SearchPrototypeOptions {
+  /** "exact" (default) looks up the literal name; "substring" case-insensitively matches it anywhere in every prototype name across all types. */
+  mode?: "exact" | "substring";
+  /** Caps result count in "substring" mode. Default 200. Ignored in "exact" mode. */
+  limit?: number;
+}
+
 export async function searchPrototype(
   name: string,
-): Promise<{ source: DataRawResult["source"]; matches: { type: string; name: string }[] }> {
+  options: SearchPrototypeOptions = {},
+): Promise<{ source: DataRawResult["source"]; matches: { type: string; name: string }[]; truncated?: boolean }> {
   const { dataRaw, source } = await getDataRaw();
-  const matches: { type: string; name: string }[] = [];
-  for (const [type, bucket] of Object.entries(dataRaw)) {
-    if (name in bucket) matches.push({ type, name });
+  const mode = options.mode ?? "exact";
+
+  if (mode === "exact") {
+    const matches: { type: string; name: string }[] = [];
+    for (const [type, bucket] of Object.entries(dataRaw)) {
+      if (name in bucket) matches.push({ type, name });
+    }
+    return { source, matches };
   }
-  return { source, matches };
+
+  const limit = options.limit ?? 200;
+  const needle = name.toLowerCase();
+  const matches: { type: string; name: string }[] = [];
+  let truncated = false;
+  for (const [type, bucket] of Object.entries(dataRaw)) {
+    if (matches.length >= limit) {
+      truncated = true;
+      break;
+    }
+    for (const candidateName of Object.keys(bucket)) {
+      if (matches.length >= limit) {
+        truncated = true;
+        break;
+      }
+      if (candidateName.toLowerCase().includes(needle)) matches.push({ type, name: candidateName });
+    }
+  }
+  return { source, matches, truncated };
 }

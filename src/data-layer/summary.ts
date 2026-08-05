@@ -8,7 +8,7 @@ import type { RecipeIngredientOrProduct, RecipePrototypeShape } from "./prototyp
 // the other prototype-type locale files for names that aren't items.
 const LOCALE_LOOKUP_PRIORITY = ["item", "recipe", "entity", "tile", "technology", "fluid"];
 
-function lookupLocaleText(locale: LocaleData | null, field: "names" | "descriptions", name: string): string | null {
+export function lookupLocaleText(locale: LocaleData | null, field: "names" | "descriptions", name: string): string | null {
   if (!locale) return null;
   for (const type of LOCALE_LOOKUP_PRIORITY) {
     const value = locale[type]?.[field]?.[name];

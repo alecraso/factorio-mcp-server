@@ -6,6 +6,8 @@ import { lookupRecipe, lookupPrototype, searchPrototype } from "./data-layer/ind
 import { summarizeRecipe } from "./data-layer/summary.js";
 import { calculateRatio } from "./data-layer/ratio.js";
 import { calculateProductionChain } from "./data-layer/chain.js";
+import { listRecipesConsuming, listRecipesMadeIn } from "./data-layer/recipe-queries.js";
+import { listPlanetResources, listAllPlanetResources } from "./data-layer/planets.js";
 import { lookupApi } from "./api-docs/index.js";
 import { decodeBlueprintString, encodeBlueprintString } from "./blueprint/codec.js";
 import { fetchBlueprintFromUrl } from "./blueprint/sources.js";
@@ -105,16 +107,22 @@ server.registerTool(
   {
     title: "Search prototype",
     description:
-      "Find which data.raw type(s) a prototype internal name belongs to. Useful before " +
-      "calling lookup_prototype when the type isn't already known.",
+      "Find which data.raw type(s) a prototype internal name belongs to. Default mode is an exact " +
+      'name match. Pass mode: "substring" for fuzzy discovery — a case-insensitive substring match ' +
+      'against every prototype name across all types (e.g. name: "casting" on Vulcanus\'s Foundry ' +
+      "recipes) — useful when you don't know the exact internal name, or when list_recipes_consuming/" +
+      "list_recipes_made_in aren't the right angle. Results are capped (default 200, set `limit`); " +
+      "check `truncated` if you need more and can narrow the query.",
     inputSchema: {
-      name: z.string().describe("Prototype internal name to search for"),
+      name: z.string().describe("Prototype internal name (exact mode) or substring to search for (substring mode)"),
+      mode: z.enum(["exact", "substring"]).optional().describe('Defaults to "exact"'),
+      limit: z.number().int().positive().optional().describe("Caps result count in substring mode. Default 200"),
     },
   },
-  async ({ name }) => {
-    const { source, matches } = await searchPrototype(name);
+  async ({ name, mode, limit }) => {
+    const { source, matches, truncated } = await searchPrototype(name, { mode, limit });
     return {
-      content: [{ type: "text", text: JSON.stringify({ source, matches }, null, 2) }],
+      content: [{ type: "text", text: JSON.stringify({ source, matches, truncated }, null, 2) }],
     };
   },
 );
@@ -318,6 +326,127 @@ server.registerTool(
   },
   async (options) => ({
     content: [{ type: "text", text: JSON.stringify(await calculateProductionChain(options), null, 2) }],
+  }),
+);
+
+server.registerTool(
+  "list_recipes_consuming",
+  {
+    title: "List recipes consuming an ingredient",
+    description:
+      "Every recipe that consumes a given item or fluid as an ingredient — the \"what's this used " +
+      'for" mirror of calculate_production_chain\'s internal producer lookup. Useful for finding ' +
+      "alternate downstream uses for a byproduct, or candidate recipes to pass via " +
+      "calculate_production_chain's recipeSelections when you know the ingredient but not the recipe " +
+      "name (e.g. \"what consumes molten-iron\" before picking a Foundry casting recipe). Recycling " +
+      "recipes are excluded — same convention as the chain tool's producer index.",
+    inputSchema: {
+      type: z.string().describe('Ingredient type, e.g. "item" or "fluid"'),
+      name: z.string().describe('Ingredient internal name, e.g. "molten-iron"'),
+    },
+  },
+  async ({ type, name }) => ({
+    content: [{ type: "text", text: JSON.stringify(await listRecipesConsuming(type, name), null, 2) }],
+  }),
+);
+
+server.registerTool(
+  "list_recipes_made_in",
+  {
+    title: "List recipes made in a machine",
+    description:
+      "Every recipe craftable in a given crafting machine (assembling machine, furnace, rocket " +
+      'silo), resolved via its crafting_categories — e.g. every casting recipe a Foundry can run. ' +
+      "Throws if the named prototype isn't a crafting machine at all.",
+    inputSchema: {
+      machineType: z.string().describe('Machine prototype type, e.g. "assembling-machine" or "furnace"'),
+      machineName: z.string().describe('Machine prototype internal name, e.g. "foundry"'),
+    },
+  },
+  async ({ machineType, machineName }) => ({
+    content: [{ type: "text", text: JSON.stringify(await listRecipesMadeIn(machineType, machineName), null, 2) }],
+  }),
+);
+
+server.registerTool(
+  "list_planet_resources",
+  {
+    title: "List planet resources",
+    description:
+      "What's actually minable/pumpable on a given planet: resource-type prototypes that autoplace " +
+      "there (ordinary ore/fluid patches), other autoplaced entities with a minable field (e.g. " +
+      "Vulcanus's volcanic rocks, which yield stone/ore but aren't data.raw type \"resource\"), and " +
+      "fluids pumpable from that planet's tiles (e.g. Vulcanus's lava, Nauvis's water). " +
+      "calculate_production_chain has no concept of planets — a resource or recipe existing in " +
+      "data.raw doesn't mean it's available on the planet you're building for (iron-ore/crude-oil " +
+      "exist in the data but don't spawn on Vulcanus). Call this first and use the results to build " +
+      "calculate_production_chain's recipeSelections toward planet-viable producers.",
+    inputSchema: {
+      planetName: z.string().describe('Planet internal name, e.g. "vulcanus"'),
+    },
+  },
+  async ({ planetName }) => ({
+    content: [{ type: "text", text: JSON.stringify(await listPlanetResources(planetName), null, 2) }],
+  }),
+);
+
+server.registerResource(
+  "planets",
+  "factorio://planets",
+  {
+    title: "Planet resources (all planets)",
+    description:
+      "Minable resources, other minable entities, and pumpable tile fluids for every planet in " +
+      "data.raw at once — the same data list_planet_resources returns per-planet, precomputed for " +
+      "cases that need to compare planets or check several at once without one call per planet.",
+    mimeType: "application/json",
+  },
+  async (uri) => ({
+    contents: [{ uri: uri.href, mimeType: "application/json", text: JSON.stringify(await listAllPlanetResources(), null, 2) }],
+  }),
+);
+
+server.registerPrompt(
+  "plan_chain",
+  {
+    title: "Plan a planet-aware production chain",
+    description:
+      "Builds a full production chain for a recipe at a target rate, and — when a planet is given — " +
+      "walks through making it actually valid on that planet: checking list_planet_resources against " +
+      "calculate_production_chain's mining/pumping leaves and forcing recipeSelections away from " +
+      "resources the planet doesn't have.",
+    argsSchema: {
+      recipeName: z.string().describe('Recipe internal name, e.g. "production-science-pack"'),
+      targetRatePerSecond: z.string().describe('Desired output rate per second, e.g. "20"'),
+      planetName: z.string().optional().describe('Planet internal name, e.g. "vulcanus" — omit for a planet-agnostic chain'),
+    },
+  },
+  ({ recipeName, targetRatePerSecond, planetName }) => ({
+    messages: [
+      {
+        role: "user",
+        content: {
+          type: "text",
+          text: planetName
+            ? `Build a full production chain for "${recipeName}" at ${targetRatePerSecond}/s, valid on ${planetName}.\n\n` +
+              `1. Call list_planet_resources("${planetName}") to see what's actually minable/pumpable there.\n` +
+              `2. Call calculate_production_chain for "${recipeName}" at ${targetRatePerSecond}/s.\n` +
+              `3. For every node with kind "mining" or "pumping", confirm its resource/fluid is in step 1's ` +
+              `results or pumpableTileFluids. For every node with alternateRecipes, check whether the ` +
+              `auto-picked producer relies on a resource this planet doesn't have (e.g. crude-oil on ` +
+              `Vulcanus) — if so, re-run calculate_production_chain with recipeSelections forcing a ` +
+              `planet-viable alternate (use list_recipes_consuming and list_recipes_made_in to find ` +
+              `candidates if alternateRecipes doesn't already list one).\n` +
+              `4. Repeat until every leaf is either planet-viable or explicitly flagged as needing an ` +
+              `import (no viable producer on this planet at all) — call those out explicitly rather than ` +
+              `silently leaving the default, unavailable producer in place.\n` +
+              `5. Summarize the final per-node machine counts, and separately list anything that must be ` +
+              `imported from another planet.`
+            : `Build a full production chain for "${recipeName}" at ${targetRatePerSecond}/s using ` +
+              `calculate_production_chain, and summarize the per-node machine counts grouped by depth.`,
+        },
+      },
+    ],
   }),
 );
 
