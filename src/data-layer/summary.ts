@@ -1,6 +1,7 @@
 import { getDataRaw, getLocaleData } from "./index.js";
 import { getCraftingCategoryIndex, getRecipeUnlockIndex } from "./indexes.js";
 import type { DataRawResult, LocaleData } from "./types.js";
+import type { RecipeIngredientOrProduct, RecipePrototypeShape } from "./prototype-types.js";
 
 // Priority order for resolving display text: a recipe's name usually matches
 // its main product's item name, so item wins first, falling back through
@@ -14,21 +15,6 @@ function lookupLocaleText(locale: LocaleData | null, field: "names" | "descripti
     if (value) return value;
   }
   return null;
-}
-
-interface RecipeIngredientOrProduct {
-  type: string;
-  name: string;
-  amount: number;
-}
-
-interface RecipePrototypeShape {
-  categories?: string[];
-  category?: string;
-  ingredients?: RecipeIngredientOrProduct[];
-  results?: RecipeIngredientOrProduct[];
-  energy_required?: number;
-  enabled?: boolean;
 }
 
 export interface RecipeSummary {

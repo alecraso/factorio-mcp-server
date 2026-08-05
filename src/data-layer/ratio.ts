@@ -1,14 +1,14 @@
 import { getDataRaw, getLocaleData } from "./index.js";
 import { getCraftingCategoryIndex } from "./indexes.js";
 import type { DataRaw, DataRawResult, LocaleData } from "./types.js";
-
-interface RecipeIngredientOrProduct {
-  type: string;
-  name: string;
-  amount: number;
-  /** Portion of `amount` exempt from productivity scaling (e.g. incidental fluid byproducts). */
-  ignored_by_productivity?: number;
-}
+import type {
+  RecipeIngredientOrProduct,
+  RecipePrototypeShape,
+  ModuleEffect,
+  ModulePrototypeShape,
+  CraftingMachinePrototypeShape,
+  BeaconPrototypeShape,
+} from "./prototype-types.js";
 
 /**
  * Applies a productivity bonus to a result, respecting `ignored_by_productivity`
@@ -19,40 +19,6 @@ interface RecipeIngredientOrProduct {
 function productivityAdjustedAmount(result: RecipeIngredientOrProduct, productivityBonus: number): number {
   const exempt = result.ignored_by_productivity ?? 0;
   return (result.amount - exempt) * (1 + productivityBonus) + exempt;
-}
-
-interface RecipePrototypeShape {
-  categories?: string[];
-  category?: string;
-  ingredients?: RecipeIngredientOrProduct[];
-  results?: RecipeIngredientOrProduct[];
-  energy_required?: number;
-}
-
-interface ModuleEffect {
-  speed?: number;
-  productivity?: number;
-  consumption?: number;
-  pollution?: number;
-  quality?: number;
-}
-
-interface ModulePrototypeShape {
-  effect?: ModuleEffect;
-}
-
-interface CraftingMachinePrototypeShape {
-  crafting_speed?: number;
-  module_slots?: number;
-  allowed_effects?: string[];
-  energy_usage?: string;
-  effect_receiver?: { base_effect?: ModuleEffect };
-}
-
-interface BeaconPrototypeShape {
-  distribution_effectivity?: number;
-  profile?: number[];
-  allowed_effects?: string[];
 }
 
 export interface CalculateRatioOptions {
