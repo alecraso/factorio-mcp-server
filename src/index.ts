@@ -8,7 +8,16 @@ async function main() {
 
   if (useHttp) {
     const port = Number(process.env.PORT ?? 8787);
-    startHttpServer({ port, authToken: process.env.FACTORIO_MCP_TOKEN });
+    const publicUrl = process.env.MCP_PUBLIC_URL;
+    if (!publicUrl) {
+      throw new Error(
+        "MCP_PUBLIC_URL is required in http mode — the externally-reachable HTTPS origin this server " +
+          'is actually served under (e.g. a Tailscale Funnel URL, "https://your-machine.your-tailnet.ts.net"). ' +
+          "OAuth metadata and redirect URIs are advertised from this value, so it must be the real public " +
+          "origin, not localhost.",
+      );
+    }
+    startHttpServer({ port, publicUrl });
     return;
   }
 

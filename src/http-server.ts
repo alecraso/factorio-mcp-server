@@ -1,39 +1,26 @@
-import { createServer as createNodeHttpServer, type IncomingMessage, type ServerResponse } from "node:http";
+import express, { type Request, type Response } from "express";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { mcpAuthRouter, getOAuthProtectedResourceMetadataUrl } from "@modelcontextprotocol/sdk/server/auth/router.js";
+import { requireBearerAuth } from "@modelcontextprotocol/sdk/server/auth/middleware/bearerAuth.js";
 import { createMcpServer } from "./server.js";
+import { SingleUserOAuthProvider } from "./oauth-provider.js";
 
 export interface StartHttpServerOptions {
   port: number;
   /** MCP endpoint path. Default "/mcp". */
   path?: string;
-  /** If set, requests must carry `Authorization: Bearer <authToken>` or get a 401. Unset means open to anyone reachable on the port — fine on a Tailscale-only interface, not on the open internet. */
-  authToken?: string;
-}
-
-async function readJsonBody(req: IncomingMessage): Promise<unknown> {
-  const chunks: Buffer[] = [];
-  for await (const chunk of req as AsyncIterable<Buffer>) chunks.push(chunk);
-  const raw = Buffer.concat(chunks).toString("utf8");
-  return raw.length > 0 ? JSON.parse(raw) : undefined;
-}
-
-function sendJson(res: ServerResponse, status: number, body: unknown): void {
-  res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
-}
-
-function isAuthorized(req: IncomingMessage, authToken: string | undefined): boolean {
-  if (!authToken) return true;
-  return req.headers.authorization === `Bearer ${authToken}`;
+  /** The externally-reachable HTTPS origin this server is actually served under (e.g. a Tailscale Funnel URL) — required so OAuth metadata/redirects advertise a URL clients can really reach, not localhost. */
+  publicUrl: string;
 }
 
 /**
  * A fresh McpServer + StreamableHTTPServerTransport per request, in
- * stateless mode (no sessionIdGenerator). Simpler than tracking sessions
- * across requests, and appropriate here: every tool re-derives everything it
- * needs from the shared data-layer singletons (which have their own caching)
- * rather than from anything held on the McpServer/transport instance itself.
+ * stateless mode (no sessionIdGenerator). Every tool re-derives everything
+ * it needs from the shared data-layer singletons (which do their own
+ * caching) rather than from anything held on the McpServer/transport
+ * instance itself, so creating many of these is cheap.
  */
-async function handleMcpRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
+async function handleMcpRequest(req: Request, res: Response): Promise<void> {
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
   const mcpServer = createMcpServer();
   res.on("close", () => {
@@ -41,44 +28,51 @@ async function handleMcpRequest(req: IncomingMessage, res: ServerResponse): Prom
     void mcpServer.close();
   });
 
-  const parsedBody = req.method === "POST" ? await readJsonBody(req) : undefined;
+  const parsedBody = req.method === "POST" ? (req.body as unknown) : undefined;
   await mcpServer.connect(transport);
   await transport.handleRequest(req, res, parsedBody);
 }
 
 export function startHttpServer(options: StartHttpServerOptions): void {
   const path = options.path ?? "/mcp";
+  const issuerUrl = new URL(options.publicUrl);
+  const resourceServerUrl = new URL(path, options.publicUrl);
 
-  const httpServer = createNodeHttpServer((req, res) => {
-    void (async () => {
-      const url = new URL(req.url ?? "/", "http://localhost");
+  const provider = new SingleUserOAuthProvider();
+  const app = express();
 
-      if (url.pathname === "/health") {
-        sendJson(res, 200, { status: "ok" });
-        return;
-      }
-      if (url.pathname !== path) {
-        sendJson(res, 404, { error: "Not found" });
-        return;
-      }
-      if (!isAuthorized(req, options.authToken)) {
-        sendJson(res, 401, { error: "Unauthorized" });
-        return;
-      }
+  // Installs /.well-known/oauth-authorization-server, /register, /authorize,
+  // /token, /revoke — this server acts as both the authorization server and
+  // the resource server, so mcpAuthRouter (not mcpAuthMetadataRouter, which
+  // is for resource-only servers delegating to an external AS) is correct.
+  app.use(
+    mcpAuthRouter({
+      provider,
+      issuerUrl,
+      resourceServerUrl,
+      resourceName: "factorio-mcp-server",
+    }),
+  );
 
-      try {
-        await handleMcpRequest(req, res);
-      } catch (error) {
-        console.error("Error handling MCP HTTP request:", error);
-        if (!res.headersSent) sendJson(res, 500, { error: "Internal server error" });
-      }
-    })();
+  app.get("/health", (_req, res) => {
+    res.json({ status: "ok" });
   });
 
-  httpServer.listen(options.port, () => {
-    console.error(
-      `factorio-mcp-server listening on http://localhost:${options.port}${path}` +
-        (options.authToken ? " (bearer token required)" : " (no auth — restrict network access accordingly)"),
-    );
+  const requireAuth = requireBearerAuth({
+    verifier: provider,
+    resourceMetadataUrl: getOAuthProtectedResourceMetadataUrl(resourceServerUrl),
+  });
+
+  app.all(path, express.json(), requireAuth, async (req: Request, res: Response) => {
+    try {
+      await handleMcpRequest(req, res);
+    } catch (error) {
+      console.error("Error handling MCP HTTP request:", error);
+      if (!res.headersSent) res.status(500).json({ error: "Internal server error" });
+    }
+  });
+
+  app.listen(options.port, () => {
+    console.error(`factorio-mcp-server listening on ${options.publicUrl}${path} (OAuth required; issuer ${issuerUrl.toString()})`);
   });
 }
