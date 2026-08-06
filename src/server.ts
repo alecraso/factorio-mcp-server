@@ -7,6 +7,7 @@ import { calculateProductionChain } from "./data-layer/chain.js";
 import { listRecipesConsuming, listRecipesMadeIn } from "./data-layer/recipe-queries.js";
 import { listPlanetResources, listAllPlanetResources } from "./data-layer/planets.js";
 import { lookupApi } from "./api-docs/index.js";
+import { searchChangelog } from "./changelog/index.js";
 import { decodeBlueprintString, encodeBlueprintString } from "./blueprint/codec.js";
 import { fetchBlueprintFromUrl } from "./blueprint/sources.js";
 import { listMods, getMod } from "./mod-portal/index.js";
@@ -165,6 +166,30 @@ export function createMcpServer(): McpServer {
         content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
       };
     },
+  );
+
+  server.registerTool(
+    "search_changelog",
+    {
+      title: "Search changelog",
+      description:
+        "Search the official Factorio changelog (every version ever released, fetched live from " +
+        'Wube\'s own changelog.txt) for "when did X change" questions — gameplay, balance, or modding ' +
+        '(pass category: "Modding" for API/prototype-focused changes). Case-insensitive substring ' +
+        "match over entry text; combine with sinceVersion to only see changes from a given version " +
+        "onward. Not vendored/pinned like the recipe data — always reflects the current changelog.",
+      inputSchema: {
+        query: z.string().describe('Substring to search for, e.g. "procession", "quality", "beacon"'),
+        sinceVersion: z.string().optional().describe('Only entries from this version or newer, e.g. "2.0.0"'),
+        category: z.string().optional().describe('Exact category match, e.g. "Modding", "Bugfixes", "Changes"'),
+        limit: z.number().int().positive().optional().describe("Caps result count. Default 100"),
+      },
+    },
+    async ({ query, sinceVersion, category, limit }) => ({
+      content: [
+        { type: "text", text: JSON.stringify(await searchChangelog(query, { sinceVersion, category, limit }), null, 2) },
+      ],
+    }),
   );
 
   server.registerTool(

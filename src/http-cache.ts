@@ -1,6 +1,6 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 interface CacheMeta {
   etag?: string;
@@ -10,7 +10,7 @@ interface CacheMeta {
 
 function cacheDir(): string {
   const base = process.env.XDG_CACHE_HOME ?? join(homedir(), ".cache");
-  return join(base, "factorio-mcp-server", "api-docs");
+  return join(base, "factorio-mcp-server");
 }
 
 async function readMeta(bodyPath: string): Promise<CacheMeta | null> {
@@ -28,14 +28,15 @@ export interface FetchCachedResult<T> {
 }
 
 /**
- * Fetches a JSON URL with an ETag/Last-Modified conditional GET, falling
- * back to the on-disk cached body on a 304 (or, best-effort, if the fetch
- * itself fails and a cached copy exists at all).
+ * Fetches a URL with an ETag/Last-Modified conditional GET, falling back to
+ * the on-disk cached body on a 304 (or, best-effort, if the fetch itself
+ * fails and a cached copy exists at all). `cacheName` may include a
+ * subdirectory (e.g. "api-docs/runtime-api.json") to namespace callers
+ * sharing this cache.
  */
-export async function fetchCachedJson<T>(url: string, cacheName: string): Promise<FetchCachedResult<T>> {
-  const dir = cacheDir();
-  await mkdir(dir, { recursive: true });
-  const bodyPath = join(dir, cacheName);
+export async function fetchCachedText(url: string, cacheName: string): Promise<FetchCachedResult<string>> {
+  const bodyPath = join(cacheDir(), cacheName);
+  await mkdir(dirname(bodyPath), { recursive: true });
 
   const priorMeta = await readMeta(bodyPath);
   const headers: Record<string, string> = {};
@@ -47,14 +48,14 @@ export async function fetchCachedJson<T>(url: string, cacheName: string): Promis
     response = await fetch(url, { headers });
   } catch (err) {
     if (priorMeta) {
-      const cached = JSON.parse(await readFile(bodyPath, "utf8")) as T;
+      const cached = await readFile(bodyPath, "utf8");
       return { data: cached, fromCache: true, meta: priorMeta };
     }
     throw err;
   }
 
   if (response.status === 304 && priorMeta) {
-    const cached = JSON.parse(await readFile(bodyPath, "utf8")) as T;
+    const cached = await readFile(bodyPath, "utf8");
     return { data: cached, fromCache: true, meta: priorMeta };
   }
 
@@ -71,5 +72,10 @@ export async function fetchCachedJson<T>(url: string, cacheName: string): Promis
   await writeFile(bodyPath, text);
   await writeFile(`${bodyPath}.meta.json`, JSON.stringify(meta));
 
-  return { data: JSON.parse(text) as T, fromCache: false, meta };
+  return { data: text, fromCache: false, meta };
+}
+
+export async function fetchCachedJson<T>(url: string, cacheName: string): Promise<FetchCachedResult<T>> {
+  const { data, fromCache, meta } = await fetchCachedText(url, cacheName);
+  return { data: JSON.parse(data) as T, fromCache, meta };
 }

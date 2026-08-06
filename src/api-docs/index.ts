@@ -1,4 +1,4 @@
-import { fetchCachedJson } from "./fetch-cached.js";
+import { fetchCachedJson } from "../http-cache.js";
 import type { ApiDocMatch, PrototypeApiDoc, RuntimeApiDoc } from "./types.js";
 
 const RUNTIME_API_URL = "https://lua-api.factorio.com/latest/runtime-api.json";
@@ -20,8 +20,8 @@ export interface LookupApiResult {
  */
 export async function lookupApi(name: string): Promise<LookupApiResult> {
   const [runtime, prototype] = await Promise.all([
-    fetchCachedJson<RuntimeApiDoc>(RUNTIME_API_URL, "runtime-api.json"),
-    fetchCachedJson<PrototypeApiDoc>(PROTOTYPE_API_URL, "prototype-api.json"),
+    fetchCachedJson<RuntimeApiDoc>(RUNTIME_API_URL, "api-docs/runtime-api.json"),
+    fetchCachedJson<PrototypeApiDoc>(PROTOTYPE_API_URL, "api-docs/prototype-api.json"),
   ]);
 
   const matches: ApiDocMatch[] = [];
