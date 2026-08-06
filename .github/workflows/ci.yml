@@ -18,4 +18,21 @@ jobs:
 
       - run: npm ci
       - run: npm run lint
+      - run: npm run build
+      # Runs its own build too (see package.json), but that's a cheap no-op
+      # rebuild here — keeping the explicit step above means a build failure
+      # is reported distinctly from a test failure.
       - run: npm test
+
+  deploy:
+    name: Deploy to Fly.io
+    needs: build-and-test
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    concurrency: deploy-production
+    steps:
+      - uses: actions/checkout@v4
+      - uses: superfly/flyctl-actions/setup-flyctl@master
+      - run: flyctl deploy --remote-only --app factorio-mcp-server
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
