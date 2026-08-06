@@ -127,7 +127,11 @@ export function startHttpServer(options: StartHttpServerOptions): void {
     }
   });
 
-  app.listen(options.port, () => {
+  // Explicit 0.0.0.0: Node's no-host default is ambiguous enough across
+  // environments that Fly's own deploy smoke-check flagged this app as
+  // "not listening on the expected address" despite actually being
+  // reachable — binding explicitly removes the ambiguity outright.
+  app.listen(options.port, "0.0.0.0", () => {
     console.error(`factorio-mcp-server listening on ${options.publicUrl}${path} (OAuth required; issuer ${issuerUrl.toString()})`);
   });
 }
