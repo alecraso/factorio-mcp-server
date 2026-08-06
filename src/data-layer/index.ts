@@ -149,6 +149,40 @@ export async function lookupRecipe(name: string): Promise<{ source: DataRawResul
   return { source, recipe };
 }
 
+export interface ListPrototypesOfTypeResult {
+  type: string;
+  prototypes: { name: string; displayName: string | null }[];
+  source: DataRawResult["source"];
+}
+
+/**
+ * Every prototype name of a given data.raw type — e.g. every `procession`
+ * definition, not just ones you already know the name of. Complements
+ * lookupPrototype (exact type+name) and searchPrototype (name/substring
+ * across all types): this is "browse everything of type X" instead.
+ *
+ * Looks up displayName directly against `locale[type]` rather than going
+ * through summary.ts's lookupLocaleText, which only checks a fixed
+ * item/recipe/entity/tile/technology/fluid priority list — wrong tool here
+ * since `type` is caller-supplied and often outside that shortlist
+ * (procession, planet, space-connection, quality, ...).
+ */
+export async function listPrototypesOfType(type: string): Promise<ListPrototypesOfTypeResult> {
+  const { dataRaw, source } = await getDataRaw();
+  const bucket = dataRaw[type];
+  if (!bucket) {
+    throw new Error(`No prototype type "${type}" found in data.raw.`);
+  }
+
+  const locale = await getLocaleData().catch(() => null);
+  const names = locale?.[type]?.names;
+  const prototypes = Object.keys(bucket)
+    .sort()
+    .map((name) => ({ name, displayName: names?.[name] ?? null }));
+
+  return { type, prototypes, source };
+}
+
 export interface SearchPrototypeOptions {
   /** "exact" (default) looks up the literal name; "substring" case-insensitively matches it anywhere in every prototype name across all types. */
   mode?: "exact" | "substring";

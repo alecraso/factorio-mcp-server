@@ -1,6 +1,6 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { lookupRecipe, lookupPrototype, searchPrototype } from "./data-layer/index.js";
+import { lookupRecipe, lookupPrototype, searchPrototype, listPrototypesOfType } from "./data-layer/index.js";
 import { summarizeRecipe } from "./data-layer/summary.js";
 import { calculateRatio } from "./data-layer/ratio.js";
 import { calculateProductionChain } from "./data-layer/chain.js";
@@ -141,6 +141,28 @@ export function createMcpServer(): McpServer {
       const { source, matches, truncated } = await searchPrototype(name, { mode, limit });
       return {
         content: [{ type: "text", text: JSON.stringify({ source, matches, truncated }, null, 2) }],
+      };
+    },
+  );
+
+  server.registerTool(
+    "list_prototypes_of_type",
+    {
+      title: "List prototypes of type",
+      description:
+        'Every prototype name of a given data.raw type — e.g. every "procession" definition (Factorio\'s ' +
+        "planet-approach/departure cinematic system), every space-connection, every quality tier. Use this " +
+        "to browse all existing examples of a type as patterns to reference (handy for modding), rather " +
+        "than search_prototype's name-based search or lookup_prototype's single exact lookup, both of " +
+        "which require already knowing a name.",
+      inputSchema: {
+        type: z.string().describe('data.raw prototype type, e.g. "procession", "planet", "space-connection"'),
+      },
+    },
+    async ({ type }) => {
+      const result = await listPrototypesOfType(type);
+      return {
+        content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
       };
     },
   );
