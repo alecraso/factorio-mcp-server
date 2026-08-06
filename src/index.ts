@@ -12,8 +12,8 @@ async function main() {
     if (!publicUrl) {
       throw new Error(
         "MCP_PUBLIC_URL is required in http mode — the externally-reachable HTTPS origin this server " +
-          'is actually served under (e.g. a Tailscale Funnel URL, "https://your-machine.your-tailnet.ts.net"). ' +
-          "OAuth metadata and redirect URIs are advertised from this value, so it must be the real public " +
+          'is actually served under (e.g. "https://your-app.fly.dev", or a custom domain). OAuth ' +
+          "metadata and redirect URIs are advertised from this value, so it must be the real public " +
           "origin, not localhost.",
       );
     }

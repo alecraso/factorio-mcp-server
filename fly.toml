@@ -1,0 +1,38 @@
+# Fly.io app config. `app` must be globally unique — `fly launch` will
+# prompt to rename this if "factorio-mcp-server" is already taken by someone
+# else's app. Region is a placeholder; pick whatever's closest to you.
+app = "factorio-mcp-server"
+primary_region = "iad"
+
+[build]
+
+[env]
+  PORT = "8787"
+  # MCP_PUBLIC_URL isn't set here — it depends on the app name/domain Fly
+  # actually assigns (or a custom domain), which isn't known until after
+  # `fly launch`. Set it with `fly secrets set MCP_PUBLIC_URL=https://<app>.fly.dev`
+  # (or your custom domain) before the app can serve OAuth correctly — see
+  # README "Deploying".
+
+# auto_stop_machines is off and min_machines_running is 1: SingleUserOAuthProvider
+# (src/oauth-provider.ts) is in-memory and resets on restart, so this can't be
+# treated as a scale-to-zero service without invalidating every registered
+# OAuth client and issued token.
+[http_service]
+  internal_port = 8787
+  force_https = true
+  auto_stop_machines = false
+  auto_start_machines = true
+  min_machines_running = 1
+
+  [[http_service.checks]]
+    grace_period = "10s"
+    interval = "15s"
+    method = "GET"
+    timeout = "5s"
+    path = "/health"
+
+[[vm]]
+  memory = "512mb"
+  cpu_kind = "shared"
+  cpus = 1

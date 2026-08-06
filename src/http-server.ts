@@ -41,11 +41,14 @@ export function startHttpServer(options: StartHttpServerOptions): void {
 
   const provider = new SingleUserOAuthProvider();
   const app = express();
-  // We're genuinely behind exactly one reverse proxy hop (Tailscale Funnel)
-  // — trusting `true` (unlimited hops) lets a client spoof X-Forwarded-For
-  // and bypass IP-based rate limiting, which express-rate-limit itself
-  // flags; `1` trusts only the immediate proxy's header, which is correct
-  // here and also quiets the (otherwise harmless) validation warning.
+  // We're genuinely behind exactly one reverse proxy hop — Tailscale Funnel
+  // previously, Fly.io's fly-proxy now (both terminate TLS and forward
+  // directly to this process, no intermediate hops) — trusting `true`
+  // (unlimited hops) lets a client spoof X-Forwarded-For and bypass
+  // IP-based rate limiting, which express-rate-limit itself flags; `1`
+  // trusts only the immediate proxy's header, which is correct for either
+  // and also quiets the (otherwise harmless) validation warning. Recheck
+  // this if the proxy topology ever changes (e.g. adding a CDN in front).
   app.set("trust proxy", 1);
 
   // Logs every request that reaches this process at all, regardless of path
