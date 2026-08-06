@@ -3,7 +3,7 @@ import type { ModRef } from "./types.js";
 
 // These ship inside the game binary itself (no separate zip/folder in the
 // mods directory) and always version-lock to the running Factorio version.
-const BUILTIN_MODS = new Set(["base", "elevated-rails", "quality", "recycler", "space-age"]);
+export const BUILTIN_MODS = new Set(["base", "elevated-rails", "quality", "recycler", "space-age"]);
 
 interface ModListEntry {
   name: string;

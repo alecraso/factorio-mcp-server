@@ -83,9 +83,10 @@ export async function getDataRaw(): Promise<DataRawResult> {
   }
 
   throw new Error(
-    "No Factorio data source available: no local install was detected (or the dump failed) " +
-      "and no static fallback snapshot is vendored yet. Set FACTORIO_BINARY_PATH to point at " +
-      "a Factorio binary, or see src/data-layer/static-fallback.ts for how to add a vendored snapshot.",
+    "No Factorio data source available: no local install was detected (or the dump failed), " +
+      "and the vendored static fallback snapshot could not be loaded (static/data-raw-dump.json " +
+      "and static/meta.json are missing or corrupt). Set FACTORIO_BINARY_PATH to point at a " +
+      "Factorio binary, or run `npm run update-static-snapshot` to (re)generate the vendored files.",
   );
 }
 

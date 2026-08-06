@@ -20,10 +20,21 @@ import { listMods, getMod } from "./mod-portal/index.js";
  * many of these is cheap.
  */
 export function createMcpServer(): McpServer {
-  const server = new McpServer({
-    name: "factorio-mcp-server",
-    version: "0.1.0",
-  });
+  const server = new McpServer(
+    {
+      name: "factorio-mcp-server",
+      version: "0.1.0",
+    },
+    {
+      instructions:
+        "Recipe/prototype tools pull from a local Factorio install when one is available, or " +
+        "otherwise fall back to a vendored static data.raw snapshot pinned to a specific version " +
+        "(vanilla + Space Age, no mods) — check each response's `source` field (`kind`, " +
+        "`factorioVersion`, `pinnedTag`) before assuming data matches the requester's actual game " +
+        "version or mod list. Static-mode responses always have `displayName: null` (no locale " +
+        "data is vendored); only a live install resolves display text.",
+    },
+  );
 
   server.registerTool(
     "ping",
