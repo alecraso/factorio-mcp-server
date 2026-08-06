@@ -57,6 +57,7 @@ export class SingleUserOAuthProvider implements OAuthServerProvider {
         client_id_issued_at: Math.floor(Date.now() / 1000),
       };
       this.clients.set(full.client_id, full);
+      console.error("Registered OAuth client:", JSON.stringify(full, null, 2));
       return full;
     },
   };
