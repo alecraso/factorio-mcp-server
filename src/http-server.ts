@@ -41,6 +41,23 @@ export function startHttpServer(options: StartHttpServerOptions): void {
 
   const provider = new SingleUserOAuthProvider();
   const app = express();
+  // We're genuinely behind a reverse proxy (Tailscale Funnel) — this also
+  // quiets express-rate-limit's X-Forwarded-For validation warning, which
+  // fires (harmlessly — it's caught and logged internally, not fatal)
+  // whenever trust proxy is left false but a proxy header is present.
+  app.set("trust proxy", true);
+
+  // Logs every request that reaches this process at all, regardless of path
+  // or how it's ultimately handled — the only way to tell "never arrived"
+  // apart from "arrived and got a response neither side logged".
+  app.use((req, res, next) => {
+    const start = Date.now();
+    console.error(`--> ${req.method} ${req.originalUrl} from ${req.ip} origin=${req.headers.origin ?? "-"} auth=${req.headers.authorization ? "present" : "-"}`);
+    res.on("finish", () => {
+      console.error(`<-- ${req.method} ${req.originalUrl} ${res.statusCode} (${Date.now() - start}ms)`);
+    });
+    next();
+  });
 
   // Installs /.well-known/oauth-authorization-server, /register, /authorize,
   // /token, /revoke — this server acts as both the authorization server and
