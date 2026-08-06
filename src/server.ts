@@ -1,0 +1,461 @@
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { z } from "zod";
+import { lookupRecipe, lookupPrototype, searchPrototype } from "./data-layer/index.js";
+import { summarizeRecipe } from "./data-layer/summary.js";
+import { calculateRatio } from "./data-layer/ratio.js";
+import { calculateProductionChain } from "./data-layer/chain.js";
+import { listRecipesConsuming, listRecipesMadeIn } from "./data-layer/recipe-queries.js";
+import { listPlanetResources, listAllPlanetResources } from "./data-layer/planets.js";
+import { lookupApi } from "./api-docs/index.js";
+import { decodeBlueprintString, encodeBlueprintString } from "./blueprint/codec.js";
+import { fetchBlueprintFromUrl } from "./blueprint/sources.js";
+import { listMods, getMod } from "./mod-portal/index.js";
+
+/**
+ * Builds a fresh, fully-registered McpServer instance. A factory rather than
+ * a module-level singleton because the HTTP transport (unlike stdio) needs a
+ * new server+transport pair per request in stateless mode — all the actual
+ * state (data.raw cache, locale cache) lives in the data-layer singletons
+ * these tools call into, not on the McpServer instance itself, so creating
+ * many of these is cheap.
+ */
+export function createMcpServer(): McpServer {
+  const server = new McpServer({
+    name: "factorio-mcp-server",
+    version: "0.1.0",
+  });
+
+  server.registerTool(
+    "ping",
+    {
+      title: "Ping",
+      description: "Smoke-test tool: echoes back a message to confirm the server harness is wired up end to end.",
+      inputSchema: {
+        message: z.string().optional().describe("Text to echo back"),
+      },
+    },
+    async ({ message }) => ({
+      content: [
+        {
+          type: "text",
+          text: `pong: ${message ?? "hello from factorio-mcp-server"}`,
+        },
+      ],
+    }),
+  );
+
+  server.registerTool(
+    "lookup_recipe",
+    {
+      title: "Lookup recipe",
+      description:
+        "Look up a Factorio recipe by internal name and return its raw prototype data " +
+        "(ingredients, results, category, etc.), tagged with which Factorio version/mods it reflects. " +
+        "For a curated, human-readable view (description, Made in, Unlocked by, Recycling recipe — " +
+        "matching the in-game Factoriopedia panel), use summarize_recipe instead; this tool is for " +
+        "when the full raw prototype is actually needed.",
+      inputSchema: {
+        name: z.string().describe('Recipe internal name, e.g. "iron-gear-wheel"'),
+      },
+    },
+    async ({ name }) => {
+      const { source, recipe } = await lookupRecipe(name);
+      return {
+        content: [{ type: "text", text: JSON.stringify({ source, recipe }, null, 2) }],
+      };
+    },
+  );
+
+  server.registerTool(
+    "summarize_recipe",
+    {
+      title: "Summarize recipe",
+      description:
+        "Curated, Factoriopedia-style view of a Factorio recipe: display name, description, " +
+        "ingredients/products, crafting time, which buildings it can be made in, what technology " +
+        "unlocks it, its recycling recipe (if any), and — for items that place a tile — what tiles " +
+        "it can be placed on. Cross-references data.raw and locale data so the caller doesn't have " +
+        "to. Prefer this over lookup_recipe/lookup_prototype for everyday recipe questions.",
+      inputSchema: {
+        name: z.string().describe('Recipe internal name, e.g. "foundation"'),
+      },
+    },
+    async ({ name }) => {
+      const summary = await summarizeRecipe(name);
+      return {
+        content: [{ type: "text", text: JSON.stringify(summary, null, 2) }],
+      };
+    },
+  );
+
+  server.registerTool(
+    "lookup_prototype",
+    {
+      title: "Lookup prototype",
+      description:
+        "Look up any Factorio prototype by its data.raw type and internal name " +
+        '(e.g. type "beacon", name "beacon"), tagged with which Factorio version/mods it reflects. ' +
+        "Use search_prototype first if you don't know the type.",
+      inputSchema: {
+        type: z.string().describe('Prototype type, e.g. "item", "recipe", "module", "technology"'),
+        name: z.string().describe("Prototype internal name"),
+      },
+    },
+    async ({ type, name }) => {
+      const { source, prototype } = await lookupPrototype(type, name);
+      return {
+        content: [{ type: "text", text: JSON.stringify({ source, prototype }, null, 2) }],
+      };
+    },
+  );
+
+  server.registerTool(
+    "search_prototype",
+    {
+      title: "Search prototype",
+      description:
+        "Find which data.raw type(s) a prototype internal name belongs to. Default mode is an exact " +
+        'name match. Pass mode: "substring" for fuzzy discovery — a case-insensitive substring match ' +
+        'against every prototype name across all types (e.g. name: "casting" on Vulcanus\'s Foundry ' +
+        "recipes) — useful when you don't know the exact internal name, or when list_recipes_consuming/" +
+        "list_recipes_made_in aren't the right angle. Results are capped (default 200, set `limit`); " +
+        "check `truncated` if you need more and can narrow the query.",
+      inputSchema: {
+        name: z.string().describe("Prototype internal name (exact mode) or substring to search for (substring mode)"),
+        mode: z.enum(["exact", "substring"]).optional().describe('Defaults to "exact"'),
+        limit: z.number().int().positive().optional().describe("Caps result count in substring mode. Default 200"),
+      },
+    },
+    async ({ name, mode, limit }) => {
+      const { source, matches, truncated } = await searchPrototype(name, { mode, limit });
+      return {
+        content: [{ type: "text", text: JSON.stringify({ source, matches, truncated }, null, 2) }],
+      };
+    },
+  );
+
+  server.registerTool(
+    "lookup_api",
+    {
+      title: "Lookup API docs",
+      description:
+        "Look up a Factorio Lua API name (a LuaXxx runtime class, a runtime concept, a prototype " +
+        'type like "RecipePrototype", or a prototype helper type) across the official runtime-api.json ' +
+        "and prototype-api.json docs from lua-api.factorio.com. A name can appear in more than one " +
+        "section; all matches are returned, tagged with which doc/section each came from and the " +
+        "Factorio version those docs reflect.",
+      inputSchema: {
+        name: z.string().describe('API name, e.g. "LuaEntity", "RecipePrototype", "ItemIDAndCount"'),
+      },
+    },
+    async ({ name }) => {
+      const result = await lookupApi(name);
+      return {
+        content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
+      };
+    },
+  );
+
+  server.registerTool(
+    "fetch_blueprint",
+    {
+      title: "Fetch blueprint",
+      description:
+        "Fetches a blueprint string from a supported hosting site URL (factorioprints.com, " +
+        "factoriobin.com) and decodes it into JSON. For a raw blueprint string you already have, " +
+        "use decode_blueprint instead.",
+      inputSchema: {
+        url: z.string().describe("A factorioprints.com or factoriobin.com blueprint page URL"),
+      },
+    },
+    async ({ url }) => {
+      const { blueprintString, site } = await fetchBlueprintFromUrl(url);
+      const decoded = decodeBlueprintString(blueprintString);
+      return {
+        content: [{ type: "text", text: JSON.stringify({ site, decoded }, null, 2) }],
+      };
+    },
+  );
+
+  server.registerTool(
+    "decode_blueprint",
+    {
+      title: "Decode blueprint",
+      description:
+        "Decodes a raw Factorio blueprint string (the kind copied from in-game, starting with a " +
+        "version digit) into its JSON representation.",
+      inputSchema: {
+        blueprintString: z.string().describe('Raw blueprint string, e.g. starting with "0eNq..."'),
+      },
+    },
+    async ({ blueprintString }) => {
+      const decoded = decodeBlueprintString(blueprintString);
+      return {
+        content: [{ type: "text", text: JSON.stringify(decoded, null, 2) }],
+      };
+    },
+  );
+
+  server.registerTool(
+    "encode_blueprint",
+    {
+      title: "Encode blueprint",
+      description:
+        'Encodes a blueprint JSON object (with a top-level "blueprint" or "blueprint_book" key) ' +
+        "into a raw Factorio blueprint string that can be pasted into the game.",
+      inputSchema: {
+        blueprint: z
+          .record(z.string(), z.unknown())
+          .describe('Blueprint JSON, e.g. { "blueprint": { ... } } or { "blueprint_book": { ... } }'),
+      },
+    },
+    async ({ blueprint }) => {
+      const blueprintString = encodeBlueprintString(blueprint);
+      return {
+        content: [{ type: "text", text: blueprintString }],
+      };
+    },
+  );
+
+  server.registerTool(
+    "list_mods",
+    {
+      title: "List mods",
+      description:
+        "Lists mods from the official Factorio mod portal (mods.factorio.com). `query` and " +
+        "`category` are best-effort, applied only to the fetched page of results (case-insensitive " +
+        "substring match for query) — the portal's real relevance-ranked search requires an " +
+        "authenticated factorio.com account, which this read-only tool intentionally doesn't use. " +
+        "Pass a larger pageSize for a better chance of matching what you're looking for.",
+      inputSchema: {
+        query: z.string().optional().describe("Best-effort substring filter against name/title/summary"),
+        category: z.string().optional().describe('Filter by exact category, e.g. "utilities"'),
+        namelist: z.array(z.string()).optional().describe("Return only these exact mod names"),
+        hideDeprecated: z.boolean().optional(),
+        factorioVersion: z.string().optional().describe('e.g. "2.1.12" — marks incompatible mods deprecated'),
+        sort: z.enum(["name", "created_at", "updated_at"]).optional(),
+        sortOrder: z.enum(["asc", "desc"]).optional(),
+        page: z.number().int().positive().optional(),
+        pageSize: z.union([z.number().int().positive(), z.literal("max")]).optional(),
+      },
+    },
+    async (options) => ({
+      content: [{ type: "text", text: JSON.stringify(await listMods(options), null, 2) }],
+    }),
+  );
+
+  server.registerTool(
+    "get_mod",
+    {
+      title: "Get mod",
+      description:
+        "Fetches details for a single mod from the mod portal by its exact name. Set full=true for " +
+        "changelog, full description, and complete release history; omit for the shorter summary.",
+      inputSchema: {
+        name: z.string().describe('Mod name (the "name" field, not the display title)'),
+        full: z.boolean().optional(),
+      },
+    },
+    async ({ name, full }) => ({
+      content: [{ type: "text", text: JSON.stringify(await getMod(name, full), null, 2) }],
+    }),
+  );
+
+  server.registerTool(
+    "calculate_ratio",
+    {
+      title: "Calculate production ratio",
+      description:
+        "Production ratio for a single recipe at a target output rate: how many crafting machines " +
+        "are needed, and the resulting ingredient/byproduct consumption rates. Auto-picks the " +
+        "highest-crafting-speed compatible machine unless one is named. Module and beacon effects " +
+        "stack per Factorio's own rule (summed, then applied); beacon math uses the real per-count " +
+        "profile array from the beacon prototype, not an approximation. Single-recipe only for " +
+        "now — doesn't chain down through ingredient recipes. Normal quality only. For recipes with " +
+        "more than one result (e.g. kovarex-enrichment-process producing both uranium-235 and " +
+        "uranium-238), the target rate applies to the recipe's main_product by default, or the " +
+        "result literally named the same as the recipe, or otherwise its first-listed result — check " +
+        "the returned targetResult, or pass targetResultName to be explicit.",
+      inputSchema: {
+        recipeName: z.string().describe('Recipe internal name, e.g. "quantum-processor"'),
+        targetRatePerSecond: z.number().positive().describe("Desired output rate of the targeted result, per second"),
+        targetResultName: z
+          .string()
+          .optional()
+          .describe("Which result to target the rate against, for multi-result recipes; auto-resolved if omitted"),
+        machineName: z.string().optional().describe("Crafting machine to use; auto-picked (highest crafting_speed) if omitted"),
+        moduleNames: z.array(z.string()).optional().describe("Modules slotted into the crafting machine"),
+        beaconCount: z.number().int().nonnegative().optional().describe("Beacons affecting each machine (uniform assumption)"),
+        beaconModuleName: z.string().optional().describe("Module slotted into each beacon; required if beaconCount > 0"),
+      },
+    },
+    async (options) => ({
+      content: [{ type: "text", text: JSON.stringify(await calculateRatio(options), null, 2) }],
+    }),
+  );
+
+  server.registerTool(
+    "calculate_production_chain",
+    {
+      title: "Calculate full production chain",
+      description:
+        "Expands a recipe's ingredients recursively down through their own producing recipes (or " +
+        'mining drills / fluid pumps for raw resources) to a target output rate — e.g. "1 Foundation/sec" ' +
+        "resolved all the way down to raw ores and fluids, not just the direct ingredient list. Returns a " +
+        "flat, root-first list of nodes; group by each node's `depth` for a tiered build order. A shared " +
+        "ingredient needed by more than one branch (e.g. an intermediate used in two different products) " +
+        "is a single aggregated node with its total rate summed across every branch, never duplicated per " +
+        "branch. Every level auto-picks its own machine/drill/pump the same way calculate_ratio does with " +
+        "no machine override, so this doesn't support per-level modules or beacons — use calculate_ratio " +
+        "for tuning a specific recipe once you know which one matters. Recycling recipes are excluded " +
+        "entirely from ingredient resolution to avoid the cyclic complexity they'd introduce; when an " +
+        "ingredient has more than one non-recycling producer recipe, one is auto-picked (preferring the " +
+        "one where it's the main product, not an incidental byproduct) and the rest are listed under " +
+        '`alternateRecipes` — pass recipeSelections to force a specific one. A node with `kind: ' +
+        '"unresolved"` has no known recipe or resource producer in the data (e.g. Gleba\'s yumako, which ' +
+        "is farmed rather than crafted or mined). Rare genuine cycles elsewhere in the data are broken " +
+        "with a best-effort rate and flagged `approximate: true` rather than silently dropped.",
+      inputSchema: {
+        recipeName: z.string().describe('Recipe internal name, e.g. "foundation"'),
+        targetRatePerSecond: z.number().positive().describe("Desired output rate of the targeted result, per second"),
+        targetResultName: z
+          .string()
+          .optional()
+          .describe("Which of the root recipe's results to target, for multi-result recipes; auto-resolved if omitted"),
+        maxDepth: z.number().int().positive().optional().describe("Safety guard against runaway/cyclic expansion. Default 15"),
+        recipeSelections: z
+          .record(z.string(), z.string())
+          .optional()
+          .describe(
+            'Force a specific producing recipe for an ingredient, keyed by "type:name" (e.g. "fluid:petroleum-gas"), when more than one recipe produces it',
+          ),
+      },
+    },
+    async (options) => ({
+      content: [{ type: "text", text: JSON.stringify(await calculateProductionChain(options), null, 2) }],
+    }),
+  );
+
+  server.registerTool(
+    "list_recipes_consuming",
+    {
+      title: "List recipes consuming an ingredient",
+      description:
+        'Every recipe that consumes a given item or fluid as an ingredient — the "what\'s this used ' +
+        'for" mirror of calculate_production_chain\'s internal producer lookup. Useful for finding ' +
+        "alternate downstream uses for a byproduct, or candidate recipes to pass via " +
+        "calculate_production_chain's recipeSelections when you know the ingredient but not the recipe " +
+        'name (e.g. "what consumes molten-iron" before picking a Foundry casting recipe). Recycling ' +
+        "recipes are excluded — same convention as the chain tool's producer index.",
+      inputSchema: {
+        type: z.string().describe('Ingredient type, e.g. "item" or "fluid"'),
+        name: z.string().describe('Ingredient internal name, e.g. "molten-iron"'),
+      },
+    },
+    async ({ type, name }) => ({
+      content: [{ type: "text", text: JSON.stringify(await listRecipesConsuming(type, name), null, 2) }],
+    }),
+  );
+
+  server.registerTool(
+    "list_recipes_made_in",
+    {
+      title: "List recipes made in a machine",
+      description:
+        "Every recipe craftable in a given crafting machine (assembling machine, furnace, rocket " +
+        "silo), resolved via its crafting_categories — e.g. every casting recipe a Foundry can run. " +
+        "Throws if the named prototype isn't a crafting machine at all.",
+      inputSchema: {
+        machineType: z.string().describe('Machine prototype type, e.g. "assembling-machine" or "furnace"'),
+        machineName: z.string().describe('Machine prototype internal name, e.g. "foundry"'),
+      },
+    },
+    async ({ machineType, machineName }) => ({
+      content: [{ type: "text", text: JSON.stringify(await listRecipesMadeIn(machineType, machineName), null, 2) }],
+    }),
+  );
+
+  server.registerTool(
+    "list_planet_resources",
+    {
+      title: "List planet resources",
+      description:
+        "What's actually minable/pumpable on a given planet: resource-type prototypes that autoplace " +
+        "there (ordinary ore/fluid patches), other autoplaced entities with a minable field (e.g. " +
+        'Vulcanus\'s volcanic rocks, which yield stone/ore but aren\'t data.raw type "resource"), and ' +
+        "fluids pumpable from that planet's tiles (e.g. Vulcanus's lava, Nauvis's water). " +
+        "calculate_production_chain has no concept of planets — a resource or recipe existing in " +
+        "data.raw doesn't mean it's available on the planet you're building for (iron-ore/crude-oil " +
+        "exist in the data but don't spawn on Vulcanus). Call this first and use the results to build " +
+        "calculate_production_chain's recipeSelections toward planet-viable producers.",
+      inputSchema: {
+        planetName: z.string().describe('Planet internal name, e.g. "vulcanus"'),
+      },
+    },
+    async ({ planetName }) => ({
+      content: [{ type: "text", text: JSON.stringify(await listPlanetResources(planetName), null, 2) }],
+    }),
+  );
+
+  server.registerResource(
+    "planets",
+    "factorio://planets",
+    {
+      title: "Planet resources (all planets)",
+      description:
+        "Minable resources, other minable entities, and pumpable tile fluids for every planet in " +
+        "data.raw at once — the same data list_planet_resources returns per-planet, precomputed for " +
+        "cases that need to compare planets or check several at once without one call per planet.",
+      mimeType: "application/json",
+    },
+    async (uri) => ({
+      contents: [{ uri: uri.href, mimeType: "application/json", text: JSON.stringify(await listAllPlanetResources(), null, 2) }],
+    }),
+  );
+
+  server.registerPrompt(
+    "plan_chain",
+    {
+      title: "Plan a planet-aware production chain",
+      description:
+        "Builds a full production chain for a recipe at a target rate, and — when a planet is given — " +
+        "walks through making it actually valid on that planet: checking list_planet_resources against " +
+        "calculate_production_chain's mining/pumping leaves and forcing recipeSelections away from " +
+        "resources the planet doesn't have.",
+      argsSchema: {
+        recipeName: z.string().describe('Recipe internal name, e.g. "production-science-pack"'),
+        targetRatePerSecond: z.string().describe('Desired output rate per second, e.g. "20"'),
+        planetName: z.string().optional().describe('Planet internal name, e.g. "vulcanus" — omit for a planet-agnostic chain'),
+      },
+    },
+    ({ recipeName, targetRatePerSecond, planetName }) => ({
+      messages: [
+        {
+          role: "user",
+          content: {
+            type: "text",
+            text: planetName
+              ? `Build a full production chain for "${recipeName}" at ${targetRatePerSecond}/s, valid on ${planetName}.\n\n` +
+                `1. Call list_planet_resources("${planetName}") to see what's actually minable/pumpable there.\n` +
+                `2. Call calculate_production_chain for "${recipeName}" at ${targetRatePerSecond}/s.\n` +
+                `3. For every node with kind "mining" or "pumping", confirm its resource/fluid is in step 1's ` +
+                `results or pumpableTileFluids. For every node with alternateRecipes, check whether the ` +
+                `auto-picked producer relies on a resource this planet doesn't have (e.g. crude-oil on ` +
+                `Vulcanus) — if so, re-run calculate_production_chain with recipeSelections forcing a ` +
+                `planet-viable alternate (use list_recipes_consuming and list_recipes_made_in to find ` +
+                `candidates if alternateRecipes doesn't already list one).\n` +
+                `4. Repeat until every leaf is either planet-viable or explicitly flagged as needing an ` +
+                `import (no viable producer on this planet at all) — call those out explicitly rather than ` +
+                `silently leaving the default, unavailable producer in place.\n` +
+                `5. Summarize the final per-node machine counts, and separately list anything that must be ` +
+                `imported from another planet.`
+              : `Build a full production chain for "${recipeName}" at ${targetRatePerSecond}/s using ` +
+                `calculate_production_chain, and summarize the per-node machine counts grouped by depth.`,
+          },
+        },
+      ],
+    }),
+  );
+
+  return server;
+}
