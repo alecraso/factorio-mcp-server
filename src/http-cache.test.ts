@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fetchCachedJson } from "./fetch-cached.js";
+import { fetchCachedJson, fetchCachedText } from "./http-cache.js";
 
 let cacheHome: string;
 let originalXdgCacheHome: string | undefined;
@@ -77,4 +77,13 @@ test("falls back to the cached body if a later fetch fails outright", async () =
 
   assert.equal(result.fromCache, true);
   assert.deepEqual(result.data, { hello: "world" });
+});
+
+test("fetchCachedText round-trips plain (non-JSON) text and namespaces cacheName as a subdirectory", async () => {
+  mock.method(globalThis, "fetch", async () => fakeResponse(200, "plain text body", { etag: '"xyz"' }));
+
+  const result = await fetchCachedText("https://example.com/changelog.txt", "changelog/changelog.txt");
+
+  assert.equal(result.fromCache, false);
+  assert.equal(result.data, "plain text body");
 });
