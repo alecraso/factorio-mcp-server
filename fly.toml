@@ -8,11 +8,23 @@ primary_region = "iad"
 
 [env]
   PORT = "8787"
+  # OAUTH_DB_PATH points at the mounted volume below (see [mounts]) so
+  # registered OAuth clients/tokens survive deploys and restarts — #18.
+  OAUTH_DB_PATH = "/data/oauth.db"
   # MCP_PUBLIC_URL isn't set here — it depends on the app name/domain Fly
   # actually assigns (or a custom domain), which isn't known until after
   # `fly launch`. Set it with `fly secrets set MCP_PUBLIC_URL=https://<app>.fly.dev`
   # (or your custom domain) before the app can serve OAuth correctly — see
   # README "Deploying".
+
+# Volume for persistent OAuth state (#18) — must exist before first deploy:
+# `fly volumes create factorio_mcp_data --region iad --size 1 --app factorio-mcp-server`.
+# Single machine only (min_machines_running = 1, no HA below) since a Fly
+# Volume attaches to exactly one machine — this app was never set up to
+# replicate across machines anyway.
+[mounts]
+  source = "factorio_mcp_data"
+  destination = "/data"
 
 # auto_stop_machines is off and min_machines_running is 1: SingleUserOAuthProvider
 # (src/oauth-provider.ts) is in-memory and resets on restart, so this can't be

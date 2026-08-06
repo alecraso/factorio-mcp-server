@@ -17,7 +17,8 @@ async function main() {
           "origin, not localhost.",
       );
     }
-    startHttpServer({ port, publicUrl });
+    const oauthDbPath = process.env.OAUTH_DB_PATH ?? "./data/oauth.db";
+    startHttpServer({ port, publicUrl, oauthDbPath });
     return;
   }
 

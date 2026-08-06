@@ -1,10 +1,11 @@
 import express, { type Request, type Response } from "express";
 import cors from "cors";
+import { rateLimit } from "express-rate-limit";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { mcpAuthRouter, getOAuthProtectedResourceMetadataUrl } from "@modelcontextprotocol/sdk/server/auth/router.js";
 import { requireBearerAuth } from "@modelcontextprotocol/sdk/server/auth/middleware/bearerAuth.js";
 import { createMcpServer } from "./server.js";
-import { SingleUserOAuthProvider } from "./oauth-provider.js";
+import { PublicAutoApproveOAuthProvider } from "./oauth-provider.js";
 
 export interface StartHttpServerOptions {
   port: number;
@@ -12,6 +13,8 @@ export interface StartHttpServerOptions {
   path?: string;
   /** The externally-reachable HTTPS origin this server is actually served under (e.g. a Tailscale Funnel URL) — required so OAuth metadata/redirects advertise a URL clients can really reach, not localhost. */
   publicUrl: string;
+  /** Where the persistent OAuth client/token SQLite store lives — see oauth-provider.ts and #18. Use ":memory:" for ephemeral (e.g. tests). */
+  oauthDbPath: string;
 }
 
 /**
@@ -34,12 +37,22 @@ async function handleMcpRequest(req: Request, res: Response): Promise<void> {
   await transport.handleRequest(req, res, parsedBody);
 }
 
+/**
+ * One structured JSON line per request/response — greppable in `fly logs`
+ * without a separate log-shipping setup, appropriately sized for an
+ * always-on public service (was a plain console.error text line, added
+ * purely to debug the connector-registration flow — see #18).
+ */
+function logLine(fields: Record<string, unknown>): void {
+  console.error(JSON.stringify({ time: new Date().toISOString(), ...fields }));
+}
+
 export function startHttpServer(options: StartHttpServerOptions): void {
   const path = options.path ?? "/mcp";
   const issuerUrl = new URL(options.publicUrl);
   const resourceServerUrl = new URL(path, options.publicUrl);
 
-  const provider = new SingleUserOAuthProvider();
+  const provider = new PublicAutoApproveOAuthProvider(options.oauthDbPath);
   const app = express();
   // We're genuinely behind exactly one reverse proxy hop — Tailscale Funnel
   // previously, Fly.io's fly-proxy now (both terminate TLS and forward
@@ -56,9 +69,16 @@ export function startHttpServer(options: StartHttpServerOptions): void {
   // apart from "arrived and got a response neither side logged".
   app.use((req, res, next) => {
     const start = Date.now();
-    console.error(`--> ${req.method} ${req.originalUrl} from ${req.ip} origin=${req.headers.origin ?? "-"} auth=${req.headers.authorization ? "present" : "-"}`);
+    logLine({
+      event: "request",
+      method: req.method,
+      path: req.originalUrl,
+      ip: req.ip,
+      origin: req.headers.origin ?? null,
+      hasAuth: Boolean(req.headers.authorization),
+    });
     res.on("finish", () => {
-      console.error(`<-- ${req.method} ${req.originalUrl} ${res.statusCode} (${Date.now() - start}ms)`);
+      logLine({ event: "response", method: req.method, path: req.originalUrl, status: res.statusCode, durationMs: Date.now() - start });
     });
     next();
   });
@@ -67,6 +87,9 @@ export function startHttpServer(options: StartHttpServerOptions): void {
   // /token, /revoke — this server acts as both the authorization server and
   // the resource server, so mcpAuthRouter (not mcpAuthMetadataRouter, which
   // is for resource-only servers delegating to an external AS) is correct.
+  // Its own OAuth endpoints already carry their own express-rate-limit
+  // config (register: 20/hr, token: 50/15min) — only /mcp itself needed one
+  // added explicitly, below.
   app.use(
     mcpAuthRouter({
       provider,
@@ -85,11 +108,17 @@ export function startHttpServer(options: StartHttpServerOptions): void {
     resourceMetadataUrl: getOAuthProtectedResourceMetadataUrl(resourceServerUrl),
   });
 
+  // Generous relative to the OAuth endpoints above (this is the actual
+  // tool-calling route, hit repeatedly within a normal session) but still
+  // bounds a runaway or malicious client now that reachability isn't
+  // tailnet-gated — the SDK's own auth endpoints don't cover this route.
+  const mcpRateLimit = rateLimit({ windowMs: 60 * 1000, max: 120, standardHeaders: true, legacyHeaders: false });
+
   // cors() must run before requireAuth: a CORS preflight (OPTIONS) never
   // carries credentials, so it can't pass the bearer-auth check — cors()
   // answers it directly (matching how mcpAuthRouter's own routes already
   // behave) and only lets real GET/POST/DELETE requests continue past it.
-  app.all(path, cors(), express.json(), requireAuth, async (req: Request, res: Response) => {
+  app.all(path, cors(), mcpRateLimit, express.json(), requireAuth, async (req: Request, res: Response) => {
     try {
       await handleMcpRequest(req, res);
     } catch (error) {
