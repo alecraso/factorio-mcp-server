@@ -1,4 +1,5 @@
 import express, { type Request, type Response } from "express";
+import cors from "cors";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { mcpAuthRouter, getOAuthProtectedResourceMetadataUrl } from "@modelcontextprotocol/sdk/server/auth/router.js";
 import { requireBearerAuth } from "@modelcontextprotocol/sdk/server/auth/middleware/bearerAuth.js";
@@ -63,7 +64,11 @@ export function startHttpServer(options: StartHttpServerOptions): void {
     resourceMetadataUrl: getOAuthProtectedResourceMetadataUrl(resourceServerUrl),
   });
 
-  app.all(path, express.json(), requireAuth, async (req: Request, res: Response) => {
+  // cors() must run before requireAuth: a CORS preflight (OPTIONS) never
+  // carries credentials, so it can't pass the bearer-auth check — cors()
+  // answers it directly (matching how mcpAuthRouter's own routes already
+  // behave) and only lets real GET/POST/DELETE requests continue past it.
+  app.all(path, cors(), express.json(), requireAuth, async (req: Request, res: Response) => {
     try {
       await handleMcpRequest(req, res);
     } catch (error) {
