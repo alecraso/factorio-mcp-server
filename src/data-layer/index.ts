@@ -1,6 +1,4 @@
-import { homedir } from "node:os";
-import { join } from "node:path";
-import { detectFactorioInstall, type FactorioInstall } from "./install.js";
+import { detectFactorioInstall, defaultModDirectory, type FactorioInstall } from "./install.js";
 import { dumpDataRaw, dumpPrototypeLocale, getFactorioVersionQuick } from "./dump.js";
 import { getEnabledModsQuick } from "./mods.js";
 import {
@@ -12,8 +10,6 @@ import {
 } from "./cache.js";
 import { loadStaticFallback } from "./static-fallback.js";
 import type { DataRawResult, LocaleData } from "./types.js";
-
-const DEFAULT_MOD_DIRECTORY = join(homedir(), "Library", "Application Support", "factorio", "mods");
 
 let cached: DataRawResult | null = null;
 let cachedLocale: LocaleData | null = null;
@@ -28,9 +24,18 @@ async function resolveLiveContext(): Promise<LiveContext | null> {
   const install = detectFactorioInstall();
   if (!install) return null;
 
-  // Best-effort: only wired up for the macOS default mod-directory location
-  // today. A missing/unreadable mods dir just falls back to vanilla+expansion.
-  const modDirectory = process.platform === "darwin" ? DEFAULT_MOD_DIRECTORY : undefined;
+  // Best-effort: defaultModDirectory() covers macOS/Linux/Windows (see #16),
+  // but an unrecognized platform or a Windows host missing APPDATA still
+  // comes back undefined — log it so "mods silently excluded from the dump"
+  // has a visible cause instead of quietly-wrong data.
+  const modDirectory = defaultModDirectory();
+  if (!modDirectory) {
+    console.error(
+      `factorio-mcp-server: could not determine a default mod directory for platform "${process.platform}" — ` +
+        "dumping vanilla + expansion data only; any enabled third-party mods will not be reflected. " +
+        "No workaround yet for this platform.",
+    );
+  }
 
   // Cheap pre-check (~50ms) so an unchanged install hits the on-disk cache
   // instead of paying for a full dump run (several seconds) every time.

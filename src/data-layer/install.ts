@@ -23,12 +23,68 @@ function macOsCandidates(): { path: string; isDemo: boolean }[] {
   ];
 }
 
-// TODO: Linux (Steam ~/.steam/steam/steamapps/common/Factorio/bin/x64/factorio,
-// standalone ~/factorio/bin/x64/factorio) and Windows (Steam/standalone Program Files
-// paths) candidates are unverified — only macOS has been tested against a real install.
+// Steam on Linux commonly lives under either of these two roots depending on
+// distro/install method (native package vs. Steam's own installer script).
+function linuxCandidates(): { path: string; isDemo: boolean }[] {
+  const home = homedir();
+  return [
+    { path: join(home, ".steam/steam/steamapps/common/Factorio/bin/x64/factorio"), isDemo: false },
+    { path: join(home, ".local/share/Steam/steamapps/common/Factorio/bin/x64/factorio"), isDemo: false },
+    // Wube's own tarball download extracts to a user-chosen directory; this
+    // is the documented/most common convention, not a guarantee.
+    { path: join(home, "factorio/bin/x64/factorio"), isDemo: false },
+  ];
+}
+
+// Using the ProgramFiles(x86)/ProgramFiles env vars rather than hardcoded
+// "C:\Program Files" paths — correct even if Windows is installed to a
+// non-default drive/locale.
+function windowsCandidates(): { path: string; isDemo: boolean }[] {
+  const candidates: { path: string; isDemo: boolean }[] = [];
+  const programFilesX86 = process.env["ProgramFiles(x86)"];
+  const programFiles = process.env.ProgramFiles;
+  if (programFilesX86) {
+    candidates.push({
+      path: join(programFilesX86, "Steam/steamapps/common/Factorio/bin/x64/factorio.exe"),
+      isDemo: false,
+    });
+  }
+  if (programFiles) {
+    candidates.push({ path: join(programFiles, "Factorio/bin/x64/factorio.exe"), isDemo: false });
+  }
+  return candidates;
+}
+
+// Only macOS has been verified against a real install; Linux/Windows paths
+// above are the documented/conventional locations but are otherwise
+// unverified — see #16.
 function candidatesForPlatform(): { path: string; isDemo: boolean }[] {
   if (process.platform === "darwin") return macOsCandidates();
+  if (process.platform === "linux") return linuxCandidates();
+  if (process.platform === "win32") return windowsCandidates();
   return [];
+}
+
+/**
+ * Default per-platform Factorio mods directory, for reading the user's
+ * enabled-mods list (see mods.ts). Returns undefined for a platform with no
+ * known convention (or a Windows host missing the expected APPDATA env var)
+ * — callers should treat that as "can't detect mods here", not silently
+ * assume no mods are enabled.
+ */
+export function defaultModDirectory(): string | undefined {
+  switch (process.platform) {
+    case "darwin":
+      return join(homedir(), "Library", "Application Support", "factorio", "mods");
+    case "linux":
+      return join(homedir(), ".factorio", "mods");
+    case "win32": {
+      const appData = process.env.APPDATA;
+      return appData ? join(appData, "Factorio", "mods") : undefined;
+    }
+    default:
+      return undefined;
+  }
 }
 
 /**
