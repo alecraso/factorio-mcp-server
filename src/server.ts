@@ -355,7 +355,11 @@ export function createMcpServer(): McpServer {
         "more than one result (e.g. kovarex-enrichment-process producing both uranium-235 and " +
         "uranium-238), the target rate applies to the recipe's main_product by default, or the " +
         "result literally named the same as the recipe, or otherwise its first-listed result — check " +
-        "the returned targetResult, or pass targetResultName to be explicit.",
+        "the returned targetResult, or pass targetResultName to be explicit. Pass planetName to check " +
+        "direct ingredients that are only sourceable as a raw resource/tile-pumped fluid (no recipe " +
+        "producer at all) against that planet's actual resources — flagged informationally in " +
+        "unavailableOnPlanet; this tool never substitutes a different producer itself (that's " +
+        "calculate_production_chain's job).",
       inputSchema: {
         recipeName: z.string().describe('Recipe internal name, e.g. "quantum-processor"'),
         targetRatePerSecond: z.number().positive().describe("Desired output rate of the targeted result, per second"),
@@ -367,6 +371,7 @@ export function createMcpServer(): McpServer {
         moduleNames: z.array(z.string()).optional().describe("Modules slotted into the crafting machine"),
         beaconCount: z.number().int().nonnegative().optional().describe("Beacons affecting each machine (uniform assumption)"),
         beaconModuleName: z.string().optional().describe("Module slotted into each beacon; required if beaconCount > 0"),
+        planetName: z.string().optional().describe('Planet internal name, e.g. "vulcanus" — checks raw-resource ingredient availability, informational only'),
       },
     },
     async (options) => ({
@@ -399,7 +404,13 @@ export function createMcpServer(): McpServer {
         'recipeSelections; see list_spoilage_chains for "what spoils into what". A node with `kind: ' +
         '"unresolved"` has no known recipe, resource, or spoilage producer in the data (e.g. Gleba\'s yumako, which ' +
         "is farmed rather than crafted or mined). Rare genuine cycles elsewhere in the data are broken " +
-        "with a best-effort rate and flagged `approximate: true` rather than silently dropped.",
+        "with a best-effort rate and flagged `approximate: true` rather than silently dropped. Pass " +
+        "planetName to restrict mining/pumping producer selection to what actually autoplaces on that " +
+        "planet (a resource or tile-pumped fluid existing in data.raw doesn't mean it's available there " +
+        "— e.g. calcite doesn't autoplace on Gleba, Vulcanus's sulfuric-acid-geyser doesn't autoplace on " +
+        'Fulgora); recipe/spoilage producers are unaffected. A leaf with no planet-viable producer at ' +
+        'all comes back `kind: "unresolved"` with `unresolvedReason` explaining why, instead of silently ' +
+        "defaulting to an off-planet resource.",
       inputSchema: {
         recipeName: z.string().describe('Recipe internal name, e.g. "foundation"'),
         targetRatePerSecond: z.number().positive().describe("Desired output rate of the targeted result, per second"),
@@ -414,6 +425,7 @@ export function createMcpServer(): McpServer {
           .describe(
             'Force a specific producing recipe for an ingredient, keyed by "type:name" (e.g. "fluid:petroleum-gas"), when more than one recipe produces it',
           ),
+        planetName: z.string().optional().describe('Planet internal name, e.g. "vulcanus" — restricts mining/pumping to what actually autoplaces there'),
       },
     },
     async (options) => ({
@@ -538,18 +550,17 @@ export function createMcpServer(): McpServer {
             type: "text",
             text: planetName
               ? `Build a full production chain for "${recipeName}" at ${targetRatePerSecond}/s, valid on ${planetName}.\n\n` +
-                `1. Call list_planet_resources("${planetName}") to see what's actually minable/pumpable there.\n` +
-                `2. Call calculate_production_chain for "${recipeName}" at ${targetRatePerSecond}/s.\n` +
-                `3. For every node with kind "mining" or "pumping", confirm its resource/fluid is in step 1's ` +
-                `results or pumpableTileFluids. For every node with alternateRecipes, check whether the ` +
-                `auto-picked producer relies on a resource this planet doesn't have (e.g. crude-oil on ` +
-                `Vulcanus) — if so, re-run calculate_production_chain with recipeSelections forcing a ` +
-                `planet-viable alternate (use list_recipes_consuming and list_recipes_made_in to find ` +
-                `candidates if alternateRecipes doesn't already list one).\n` +
-                `4. Repeat until every leaf is either planet-viable or explicitly flagged as needing an ` +
-                `import (no viable producer on this planet at all) — call those out explicitly rather than ` +
-                `silently leaving the default, unavailable producer in place.\n` +
-                `5. Summarize the final per-node machine counts, and separately list anything that must be ` +
+                `1. Call calculate_production_chain for "${recipeName}" at ${targetRatePerSecond}/s with ` +
+                `planetName: "${planetName}" — mining/pumping producer selection is already restricted to ` +
+                `what actually autoplaces on ${planetName}, so no separate list_planet_resources ` +
+                `cross-referencing step is needed.\n` +
+                `2. For every node with kind "unresolved" and an unresolvedReason mentioning ${planetName}, ` +
+                `that ingredient has no planet-viable producer at all. Use list_recipes_consuming and ` +
+                `list_recipes_made_in to look for an alternate producer recipe; if you find one, re-run ` +
+                `calculate_production_chain with recipeSelections forcing it. If none exists, this ` +
+                `ingredient genuinely needs to be imported from another planet — call it out explicitly ` +
+                `rather than leaving it silently unresolved.\n` +
+                `3. Summarize the final per-node machine counts, and separately list anything that must be ` +
                 `imported from another planet.`
               : `Build a full production chain for "${recipeName}" at ${targetRatePerSecond}/s using ` +
                 `calculate_production_chain, and summarize the per-node machine counts grouped by depth.`,

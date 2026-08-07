@@ -1,5 +1,6 @@
 import { getDataRaw, getLocaleData } from "./index.js";
-import { getCraftingCategoryIndex } from "./indexes.js";
+import { listPlanetResources } from "./planets.js";
+import { getCraftingCategoryIndex, getResourceProducerIndex, getIngredientProducerIndex, getTileFluidIndex } from "./indexes.js";
 import type { DataRaw, DataRawResult, LocaleData } from "./types.js";
 import type {
   RecipeIngredientOrProduct,
@@ -30,6 +31,19 @@ export interface CalculateRatioOptions {
   moduleNames?: string[];
   beaconCount?: number;
   beaconModuleName?: string;
+  /**
+   * When given, direct ingredients that are only sourceable as a raw
+   * resource or tile-pumped fluid (no crafting recipe produces them at
+   * all) are checked against list_planet_resources for this planet —
+   * informational only, surfaced via `unavailableOnPlanet`. calculate_ratio
+   * computes one specific recipe's machine math and never substitutes a
+   * different producer for an ingredient (that's calculate_production_
+   * chain's job, which does support planetName for real substitution); an
+   * ingredient that also has a recipe producer is never flagged here even
+   * if its raw-resource form isn't available on this planet, since that
+   * form was never assumed in the first place.
+   */
+  planetName?: string;
 }
 
 export interface RatioResult {
@@ -49,15 +63,69 @@ export interface RatioResult {
   ingredientRatesPerSecond: RecipeIngredientOrProduct[];
   byproductRatesPerSecond: RecipeIngredientOrProduct[];
   powerUsageKw: number | null;
+  /** Set only when planetName was given: direct ingredients whose only producer in data.raw is a raw resource/tile-pumped fluid that doesn't autoplace on this planet. */
+  unavailableOnPlanet?: { type: string; name: string; reason: string }[];
   source: DataRawResult["source"];
 }
 
 export interface CalculateRatioDeps {
   getDataRaw: typeof getDataRaw;
   getLocaleData: typeof getLocaleData;
+  listPlanetResources: typeof listPlanetResources;
 }
 
-const defaultDeps: CalculateRatioDeps = { getDataRaw, getLocaleData };
+const defaultDeps: CalculateRatioDeps = { getDataRaw, getLocaleData, listPlanetResources };
+
+/**
+ * Checks a recipe's direct ingredients against a planet's actual resources
+ * — only for ingredients with no crafting-recipe producer at all (a raw
+ * resource or tile-pumped fluid is their *only* possible source in data.raw)
+ * and that source doesn't autoplace on this planet. Mirrors the same
+ * priority calculate_production_chain's resolveProducer already uses
+ * (recipe producer beats mining/pumping when both exist), so the two tools
+ * agree on what counts as "genuinely resource-locked."
+ */
+async function findUnavailableOnPlanet(
+  dataRaw: DataRaw,
+  ingredients: RecipeIngredientOrProduct[],
+  planetName: string,
+  deps: CalculateRatioDeps,
+): Promise<{ type: string; name: string; reason: string }[]> {
+  const planetResources = await deps.listPlanetResources(planetName);
+  const planetResourceNames = new Set([
+    ...planetResources.resources.map((r) => r.name),
+    ...planetResources.otherMinableEntities.map((e) => e.name),
+  ]);
+  const planetPumpableFluids = new Set(planetResources.pumpableTileFluids);
+
+  const unavailable: { type: string; name: string; reason: string }[] = [];
+  for (const ing of ingredients) {
+    const key = `${ing.type}:${ing.name}`;
+    if (getIngredientProducerIndex(dataRaw).get(key)?.length) continue; // has a recipe producer — not resource-locked
+
+    const resourceNames = getResourceProducerIndex(dataRaw).get(key) ?? [];
+    if (resourceNames.length > 0 && !resourceNames.some((n) => planetResourceNames.has(n))) {
+      unavailable.push({
+        type: ing.type,
+        name: ing.name,
+        reason: `Minable via [${resourceNames.join(", ")}], but none of those autoplace on ${planetName}.`,
+      });
+      continue;
+    }
+
+    if (ing.type === "fluid") {
+      const tiles = getTileFluidIndex(dataRaw).get(ing.name) ?? [];
+      if (tiles.length > 0 && !planetPumpableFluids.has(ing.name)) {
+        unavailable.push({
+          type: ing.type,
+          name: ing.name,
+          reason: `Pumpable from tiles [${tiles.join(", ")}], but those don't autoplace on ${planetName}.`,
+        });
+      }
+    }
+  }
+  return unavailable;
+}
 
 export function lookupName(locale: LocaleData | null, name: string): string | null {
   if (!locale) return null;
@@ -284,6 +352,10 @@ export async function calculateRatio(
   const perMachineKw = parseEnergyUsageKw(machine.energy_usage);
   const powerUsageKw = perMachineKw === null ? null : perMachineKw * (1 + effects.consumption) * machinesNeeded;
 
+  const unavailableOnPlanet = options.planetName
+    ? await findUnavailableOnPlanet(dataRaw, recipe.ingredients ?? [], options.planetName, deps)
+    : undefined;
+
   return {
     recipe: options.recipeName,
     targetResult: primaryResult.name,
@@ -306,6 +378,7 @@ export async function calculateRatio(
     ingredientRatesPerSecond,
     byproductRatesPerSecond,
     powerUsageKw,
+    unavailableOnPlanet: unavailableOnPlanet && unavailableOnPlanet.length > 0 ? unavailableOnPlanet : undefined,
     source,
   };
 }
