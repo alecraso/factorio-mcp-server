@@ -2,6 +2,7 @@ import { getDataRaw, getLocaleData } from "./index.js";
 import { listPlanetResources } from "./planets.js";
 import {
   getIngredientProducerIndex,
+  getRecyclingProducerIndex,
   getSpoilageProducerIndex,
   getResourceProducerIndex,
   getResourceCategoryIndex,
@@ -42,6 +43,20 @@ export interface CalculateProductionChainOptions {
    * silently defaulting to an off-planet resource.
    */
   planetName?: string;
+  /**
+   * Recycling recipes (categories includes "recycling") are excluded from
+   * ingredient resolution by default — sidesteps the cyclic complexity they
+   * introduce (a recycling recipe often loops back toward the very item
+   * category it recycles). Set true to allow them, strictly as a
+   * last-resort producer: only considered for an ingredient with no
+   * mining/pumping/recipe/spoilage producer at all (on-planet, if
+   * planetName is also given) — never preferred over, or even surfaced
+   * alongside, a producer that already works. Needed to model Fulgora's
+   * early economy, which is fundamentally scrap-recycling-driven (#47).
+   * recipeSelections can still force a specific recycling recipe even with
+   * this left false — an explicit override always wins.
+   */
+  allowRecycling?: boolean;
 }
 
 interface PlanetContext {
@@ -253,11 +268,16 @@ interface ResolveResult {
 /**
  * Resolves how a single ingredient (`type`:`name`) is produced. Priority:
  * an explicit recipeSelections override (matched against recipes first,
- * then spoilage sources) > mining (when the name is a `resource` prototype)
- * > tile-pumping (when `type` is "fluid" and a tile autoplacing the fluid
- * exists) > a producing recipe (see scoreProducerRecipe for how alternates
- * are ranked) > spoilage (an item Y where Y.spoil_result equals this one,
- * e.g. iron-bacteria -> iron-ore) > unresolved if none apply.
+ * then spoilage sources, then recycling sources) > mining (when the name is
+ * a `resource` prototype) > tile-pumping (when `type` is "fluid" and a tile
+ * autoplacing the fluid exists) > a producing recipe (see
+ * scoreProducerRecipe for how alternates are ranked) > spoilage (an item Y
+ * where Y.spoil_result equals this one, e.g. iron-bacteria -> iron-ore) > a
+ * recycling recipe, only when `allowRecycling` is set and nothing above
+ * produced anything at all (#47 — excluded by default, same as
+ * `getIngredientProducerIndex`, to sidestep the cyclic complexity recycling
+ * recipes tend to introduce; never preferred over, or surfaced alongside, a
+ * producer that already works) > unresolved if none apply.
  *
  * Mining and tile-pumping both outrank any recipe producer for the same
  * reason: a free/raw physical source shouldn't lose to a recipe that only
@@ -274,15 +294,18 @@ interface ResolveResult {
  * recipe or resource/tile claims the ingredient first. Recipe and spoilage
  * candidates are always merged into `alternateRecipes` together (whichever
  * producer kind is actually chosen), so either can be forced via
- * recipeSelections the same way.
+ * recipeSelections the same way — a recycling recipe is never included in
+ * that merged list, only in its own alternateRecipes when it's the one
+ * actually chosen.
  *
  * When `planetContext` is given, mining and pumping candidates are
  * restricted to what actually autoplays on that planet — a resource or
  * tile-pumpable fluid existing in data.raw at all doesn't mean it's
- * available here. Recipe/spoilage producers are never planet-filtered:
- * unlike raw resources, a crafting recipe isn't tied to a specific planet
- * in the game's own data model. recipeSelections still wins outright over
- * planet filtering — an explicit override is trusted as-is.
+ * available here. Recipe/spoilage/recycling producers are never
+ * planet-filtered: unlike raw resources, a crafting recipe isn't tied to a
+ * specific planet in the game's own data model. recipeSelections still wins
+ * outright over both planet filtering and the allowRecycling gate — an
+ * explicit override is trusted as-is.
  */
 function resolveProducer(
   dataRaw: DataRaw,
@@ -290,10 +313,12 @@ function resolveProducer(
   name: string,
   recipeSelections: Record<string, string>,
   planetContext: PlanetContext | undefined,
+  allowRecycling: boolean,
 ): ResolveResult {
   const key = `${type}:${name}`;
   const producerRecipes = getIngredientProducerIndex(dataRaw).get(key) ?? [];
   const spoilageProducers = getSpoilageProducerIndex(dataRaw).get(key) ?? [];
+  const recyclingProducers = getRecyclingProducerIndex(dataRaw).get(key) ?? [];
   const allProducerCandidates = [...producerRecipes, ...spoilageProducers];
   const forced = recipeSelections[key];
   if (forced) {
@@ -302,6 +327,12 @@ function resolveProducer(
     }
     if (spoilageProducers.includes(forced)) {
       return { producer: buildSpoilageProducer(dataRaw, forced, allProducerCandidates) };
+    }
+    // A forced recycling recipe is honored even with allowRecycling left
+    // false — an explicit override always wins, same as it does for
+    // planet filtering above.
+    if (recyclingProducers.includes(forced)) {
+      return { producer: buildRecipeProducer(dataRaw, forced, type, name, recyclingProducers) };
     }
     throw new Error(`recipeSelections["${key}"] = "${forced}" doesn't produce ${type}:${name}.`);
   }
@@ -405,6 +436,35 @@ function resolveProducer(
     return { producer: buildSpoilageProducer(dataRaw, spoilageProducers[0], allProducerCandidates) };
   }
 
+  // Last resort, and only then: nothing else (mining, pumping, a normal
+  // recipe, spoilage) produces this ingredient at all — recycling recipes
+  // are never preferred over, or surfaced alongside, a producer that
+  // already works (#47's non-goal). Tried before the off-planet diagnostics
+  // below since a resolved recycling producer isn't actually unresolved.
+  //
+  // Filters out self-referencing candidates first: Factorio auto-generates
+  // a trivial "X-recycling" recipe for most items (ingredient X -> a
+  // reduced-probability chance of result X, e.g. holmium-ore-recycling) —
+  // structurally useless as X's own producer (you'd need X to make X), but
+  // otherwise ranks as a clean single-result match under the same scoring
+  // buildRecipeProducer's alternates already use, so it has to be excluded
+  // explicitly rather than left to that scoring to naturally avoid. Real
+  // multi-output recycling recipes like scrap-recycling are unaffected —
+  // this only filters the item being resolved out of its own producer's
+  // ingredient list, not recycling recipes in general. Confirmed common
+  // enough to matter in real data (roughly a third of all recycling
+  // recipes), not a hypothetical edge case.
+  if (allowRecycling && recyclingProducers.length > 0) {
+    const nonSelfReferencing = recyclingProducers.filter((candidateName) => {
+      const candidate = dataRaw.recipe?.[candidateName] as RecipePrototypeShape;
+      return !(candidate.ingredients ?? []).some((ing) => ing.type === type && ing.name === name);
+    });
+    if (nonSelfReferencing.length > 0) {
+      const chosenName = pickBestProducerRecipe(dataRaw, nonSelfReferencing, name);
+      return { producer: buildRecipeProducer(dataRaw, chosenName, type, name, nonSelfReferencing) };
+    }
+  }
+
   if (planetContext && resourceNames.length > 0 && planetResourceNames.length === 0) {
     return {
       producer: null,
@@ -445,6 +505,7 @@ function discoverStructure(
   nodes: Map<string, StructureNode>,
   queued: Set<string>,
   planetContext: PlanetContext | undefined,
+  allowRecycling: boolean,
 ): void {
   while (queue.length > 0) {
     const { type, name, depth } = queue.shift()!;
@@ -455,7 +516,7 @@ function discoverStructure(
       continue;
     }
 
-    const { producer, unresolvedReason } = resolveProducer(dataRaw, type, name, recipeSelections, planetContext);
+    const { producer, unresolvedReason } = resolveProducer(dataRaw, type, name, recipeSelections, planetContext, allowRecycling);
     if (!producer) {
       nodes.set(key, { key, type, name, depth, kind: "unresolved", cycleTimeSeconds: 1, outputPerCycle: 1, unresolvedReason, children: [] });
       continue;
@@ -605,7 +666,7 @@ export async function calculateProductionChain(
       return true;
     })
     .map((child) => ({ type: child.type, name: child.name, depth: 1 }));
-  discoverStructure(dataRaw, initialQueue, maxDepth, recipeSelections, structureNodes, queued, planetContext);
+  discoverStructure(dataRaw, initialQueue, maxDepth, recipeSelections, structureNodes, queued, planetContext, options.allowRecycling ?? false);
 
   const { demand, order, approximate } = propagateDemand(rootKey, options.targetRatePerSecond, structureNodes);
 

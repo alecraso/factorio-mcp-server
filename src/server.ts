@@ -393,10 +393,14 @@ export function createMcpServer(): McpServer {
         "branch. Every level auto-picks its own machine/drill/pump the same way calculate_ratio does with " +
         "no machine override, so this doesn't support per-level modules or beacons — use calculate_ratio " +
         "for tuning a specific recipe once you know which one matters. Recycling recipes are excluded " +
-        "entirely from ingredient resolution to avoid the cyclic complexity they'd introduce; when an " +
+        "from ingredient resolution by default, to avoid the cyclic complexity they'd introduce — pass " +
+        "allowRecycling to allow them strictly as a last resort, only for an ingredient with no other " +
+        "producer at all (e.g. Fulgora's early economy, which is fundamentally scrap-recycling-driven); " +
+        "never preferred over, or even listed alongside, a producer that already works. When an " +
         "ingredient has more than one non-recycling producer recipe, one is auto-picked (preferring the " +
         "one where it's the main product, not an incidental byproduct) and the rest are listed under " +
-        '`alternateRecipes` — pass recipeSelections to force a specific one. An ingredient can also be ' +
+        '`alternateRecipes` — pass recipeSelections to force a specific one (this also works to force a ' +
+        "recycling recipe even with allowRecycling left off). An ingredient can also be " +
         'sourced by spoilage (e.g. Gleba\'s iron-bacteria -> iron-ore): `kind: "spoilage"` nodes are a ' +
         "fixed-delay 1:1 conversion with no machine — `spoilTicks` is an informational buffer-time note, " +
         "not a throughput constraint like `machinesNeeded` on recipe/mining/pumping nodes. Spoilage " +
@@ -426,6 +430,12 @@ export function createMcpServer(): McpServer {
             'Force a specific producing recipe for an ingredient, keyed by "type:name" (e.g. "fluid:petroleum-gas"), when more than one recipe produces it',
           ),
         planetName: z.string().optional().describe('Planet internal name, e.g. "vulcanus" — restricts mining/pumping to what actually autoplaces there'),
+        allowRecycling: z
+          .boolean()
+          .optional()
+          .describe(
+            "Allow recycling recipes as a last-resort producer, only when nothing else produces the ingredient at all (e.g. Fulgora's scrap economy). Default false.",
+          ),
       },
     },
     async (options) => ({

@@ -9,6 +9,16 @@ export interface RecipeIngredientOrProduct {
   amount: number;
   /** Portion of `amount` exempt from productivity scaling (e.g. incidental fluid byproducts). */
   ignored_by_productivity?: number;
+  /**
+   * A single shared roll (0..1) picks at most one result among the group
+   * sharing this field — e.g. scrap-recycling's dozen results each claim a
+   * non-overlapping [min, max) slice, and the slices don't have to cover the
+   * full range (scrap-recycling's sum to 0.6, i.e. a craft produces nothing
+   * 40% of the time). Expected yield per craft = amount * (max - min).
+   * Distinct from plain `probability` (an independent per-result roll) —
+   * unused in the current vendored data, not modeled here.
+   */
+  shared_probability?: { min: number; max: number };
 }
 
 export interface RecipePrototypeShape {

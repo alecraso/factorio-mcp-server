@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { calculateRatio, type CalculateRatioDeps } from "./ratio.js";
+import { calculateRatio, productivityAdjustedAmount, type CalculateRatioDeps } from "./ratio.js";
 import { listPlanetResources } from "./planets.js";
 import type { DataRaw, DataRawResult } from "./types.js";
 
@@ -335,4 +335,20 @@ test("planetName given, a tile-pump-only fluid doesn't autoplace there: flagged 
   assert.ok(fluid, "expected special-fluid to be flagged");
   assert.match(fluid.reason, /special-fluid-tile/);
   assert.match(fluid.reason, /bare-planet/);
+});
+
+test("productivityAdjustedAmount is unaffected when shared_probability is absent", () => {
+  assert.equal(productivityAdjustedAmount({ type: "item", name: "x", amount: 2 }, 0.5), 3); // 2 * 1.5
+});
+
+test("productivityAdjustedAmount scales by shared_probability's width (#47, scrap-recycling's result shape)", () => {
+  // mirrors scrap-recycling: amount 1, a 0.25-wide slice of the shared roll -> 0.25 expected per craft.
+  const result = productivityAdjustedAmount({ type: "item", name: "gizmo", amount: 1, shared_probability: { min: 0, max: 0.25 } }, 0);
+  assert.ok(Math.abs(result - 0.25) < 1e-9);
+});
+
+test("productivityAdjustedAmount composes shared_probability with a productivity bonus", () => {
+  // amount 1, 50% productivity -> 1.5, then scaled by a 0.25-wide slice -> 0.375.
+  const result = productivityAdjustedAmount({ type: "item", name: "gizmo", amount: 1, shared_probability: { min: 0, max: 0.25 } }, 0.5);
+  assert.ok(Math.abs(result - 0.375) < 1e-9);
 });
