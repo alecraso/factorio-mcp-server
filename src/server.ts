@@ -11,6 +11,7 @@ import { searchChangelog } from "./changelog/index.js";
 import { decodeBlueprintString, encodeBlueprintString } from "./blueprint/codec.js";
 import { fetchBlueprintFromUrl } from "./blueprint/sources.js";
 import { listMods, getMod } from "./mod-portal/index.js";
+import { instrumentToolRegistration } from "./tool-tracing.js";
 
 /**
  * Builds a fresh, fully-registered McpServer instance. A factory rather than
@@ -36,6 +37,8 @@ export function createMcpServer(): McpServer {
         "data is vendored); only a live install resolves display text.",
     },
   );
+
+  instrumentToolRegistration(server);
 
   server.registerTool(
     "ping",
