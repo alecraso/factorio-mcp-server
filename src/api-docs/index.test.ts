@@ -12,10 +12,37 @@ const RUNTIME_DOC = {
   application_version: "2.1.12",
   api_version: 6,
   stage: "runtime",
-  classes: [{ name: "LuaEntity" }],
+  classes: [
+    { name: "LuaEntity" },
+    {
+      name: "LuaRendering",
+      methods: [{ name: "draw_sprite" }],
+    },
+    {
+      name: "LuaGameScript",
+      // Deliberately shares a method name with another class, to exercise
+      // "more than one match within the same section".
+      methods: [{ name: "reset" }],
+    },
+    {
+      name: "LuaSurface",
+      methods: [{ name: "reset" }],
+    },
+  ],
   // Deliberately also present in prototype.types below, to exercise the
   // "a name can appear in more than one section" case.
   concepts: [{ name: "ItemIDAndCount" }],
+  events: [{ name: "on_space_platform_changed_state" }],
+  defines: [
+    { name: "space_platform_state" },
+    {
+      name: "riding",
+      subkeys: [{ name: "direction" }, { name: "acceleration" }],
+    },
+    // Deliberately shares a name with the nested riding.direction above, to
+    // exercise disambiguation via the returned dotted path.
+    { name: "direction" },
+  ],
 };
 
 const PROTOTYPE_DOC = {
@@ -76,4 +103,39 @@ test("returns every section a name appears in, not just the first", async () => 
 test("returns no matches for an unknown name, without throwing", async () => {
   const result = await lookupApi("TotallyNotARealName");
   assert.deepEqual(result.matches, []);
+});
+
+test("finds an event by name", async () => {
+  const result = await lookupApi("on_space_platform_changed_state");
+  assert.deepEqual(
+    result.matches.map((m) => m.section),
+    ["runtime.events"],
+  );
+});
+
+test("finds a top-level defines group by name", async () => {
+  const result = await lookupApi("space_platform_state");
+  assert.deepEqual(result.matches, [{ section: "runtime.defines", entry: { name: "space_platform_state" }, context: "space_platform_state" }]);
+});
+
+test("finds a nested defines group by its own bare name, tagged with its full dotted path", async () => {
+  const result = await lookupApi("acceleration");
+  assert.deepEqual(result.matches, [{ section: "runtime.defines", entry: { name: "acceleration" }, context: "riding.acceleration" }]);
+});
+
+test("returns every defines match when a name exists both nested and top-level", async () => {
+  const result = await lookupApi("direction");
+  const contexts = result.matches.map((m) => m.context).sort();
+  assert.deepEqual(contexts, ["direction", "riding.direction"]);
+});
+
+test("finds a class method by its own bare name, tagged with the owning class", async () => {
+  const result = await lookupApi("draw_sprite");
+  assert.deepEqual(result.matches, [{ section: "runtime.methods", entry: { name: "draw_sprite" }, context: "LuaRendering" }]);
+});
+
+test("finds every class that declares a same-named method, not just the first", async () => {
+  const result = await lookupApi("reset");
+  const contexts = result.matches.map((m) => m.context).sort();
+  assert.deepEqual(contexts, ["LuaGameScript", "LuaSurface"]);
 });
