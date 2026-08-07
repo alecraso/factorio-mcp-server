@@ -1,4 +1,5 @@
 import { getDataRaw, getLocaleData } from "./index.js";
+import { listPlanetResources } from "./planets.js";
 import {
   getIngredientProducerIndex,
   getSpoilageProducerIndex,
@@ -29,6 +30,24 @@ export interface CalculateProductionChainOptions {
   maxDepth?: number;
   /** Force a specific producing recipe for an ingredient, keyed by "type:name" (e.g. "fluid:petroleum-gas"), when more than one recipe produces it. */
   recipeSelections?: Record<string, string>;
+  /**
+   * When given, mining/pumping producer selection is restricted to what
+   * list_planet_resources actually reports for this planet — a resource or
+   * tile-pumpable fluid existing in data.raw doesn't mean it's available
+   * here (e.g. calcite exists but doesn't autoplace on Gleba; Vulcanus's
+   * sulfuric-acid-geyser doesn't autoplace on Fulgora). Recipe/spoilage
+   * producers are unaffected — those aren't planet-restricted the way raw
+   * resources are. A leaf with no planet-viable producer at all comes back
+   * `kind: "unresolved"` with `unresolvedReason` explaining why, rather than
+   * silently defaulting to an off-planet resource.
+   */
+  planetName?: string;
+}
+
+interface PlanetContext {
+  planetName: string;
+  resourceNames: Set<string>;
+  pumpableFluids: Set<string>;
 }
 
 export interface ChainNodeMachine {
@@ -48,6 +67,8 @@ export interface ChainNode {
   kind: "recipe" | "mining" | "pumping" | "spoilage" | "unresolved" | "depth-limit";
   /** Total demand for this node, aggregated across every branch that needs it — never duplicated per-branch. */
   ratePerSecond: number;
+  /** kind "unresolved" only: set specifically when planetName was given and this ingredient has a producer in data.raw that just isn't available on that planet — distinct from having no producer at all. */
+  unresolvedReason?: string;
   /** For kind "spoilage", the name of the item that spoils into this one rather than a crafting recipe. */
   recipeName?: string;
   /** Other recipes (or, for an item with a spoilage producer, the spoiling item's name) that also produce this ingredient, not chosen — pass recipeSelections to override. */
@@ -79,9 +100,10 @@ export interface ProductionChainResult {
 export interface CalculateProductionChainDeps {
   getDataRaw: typeof getDataRaw;
   getLocaleData: typeof getLocaleData;
+  listPlanetResources: typeof listPlanetResources;
 }
 
-const defaultDeps: CalculateProductionChainDeps = { getDataRaw, getLocaleData };
+const defaultDeps: CalculateProductionChainDeps = { getDataRaw, getLocaleData, listPlanetResources };
 
 interface ChildEdge {
   key: string;
@@ -103,6 +125,7 @@ interface StructureNode {
   outputPerCycle: number;
   byproducts?: { type: string; name: string; amount: number }[];
   spoilTicks?: number;
+  unresolvedReason?: string;
   children: ChildEdge[];
 }
 
@@ -218,6 +241,15 @@ function buildSpoilageProducer(
   };
 }
 
+interface ResolveResult {
+  producer: Pick<
+    StructureNode,
+    "kind" | "recipeName" | "alternateRecipes" | "machine" | "cycleTimeSeconds" | "outputPerCycle" | "byproducts" | "spoilTicks" | "children"
+  > | null;
+  /** Set only when `producer` is null and planetContext was given: candidates existed in data.raw but none are available on this planet — distinct from no producer existing at all. */
+  unresolvedReason?: string;
+}
+
 /**
  * Resolves how a single ingredient (`type`:`name`) is produced. Priority:
  * an explicit recipeSelections override (matched against recipes first,
@@ -235,13 +267,22 @@ function buildSpoilageProducer(
  * candidates are always merged into `alternateRecipes` together (whichever
  * producer kind is actually chosen), so either can be forced via
  * recipeSelections the same way.
+ *
+ * When `planetContext` is given, mining and pumping candidates are
+ * restricted to what actually autoplays on that planet — a resource or
+ * tile-pumpable fluid existing in data.raw at all doesn't mean it's
+ * available here. Recipe/spoilage producers are never planet-filtered:
+ * unlike raw resources, a crafting recipe isn't tied to a specific planet
+ * in the game's own data model. recipeSelections still wins outright over
+ * planet filtering — an explicit override is trusted as-is.
  */
 function resolveProducer(
   dataRaw: DataRaw,
   type: string,
   name: string,
   recipeSelections: Record<string, string>,
-): Pick<StructureNode, "kind" | "recipeName" | "alternateRecipes" | "machine" | "cycleTimeSeconds" | "outputPerCycle" | "byproducts" | "spoilTicks" | "children"> | null {
+  planetContext: PlanetContext | undefined,
+): ResolveResult {
   const key = `${type}:${name}`;
   const producerRecipes = getIngredientProducerIndex(dataRaw).get(key) ?? [];
   const spoilageProducers = getSpoilageProducerIndex(dataRaw).get(key) ?? [];
@@ -249,16 +290,17 @@ function resolveProducer(
   const forced = recipeSelections[key];
   if (forced) {
     if (producerRecipes.includes(forced)) {
-      return buildRecipeProducer(dataRaw, forced, type, name, allProducerCandidates);
+      return { producer: buildRecipeProducer(dataRaw, forced, type, name, allProducerCandidates) };
     }
     if (spoilageProducers.includes(forced)) {
-      return buildSpoilageProducer(dataRaw, forced, allProducerCandidates);
+      return { producer: buildSpoilageProducer(dataRaw, forced, allProducerCandidates) };
     }
     throw new Error(`recipeSelections["${key}"] = "${forced}" doesn't produce ${type}:${name}.`);
   }
 
   const resourceNames = getResourceProducerIndex(dataRaw).get(key) ?? [];
-  const resource = resourceNames.length > 0 ? (dataRaw.resource?.[resourceNames[0]] as ResourcePrototypeShape | undefined) : undefined;
+  const planetResourceNames = planetContext ? resourceNames.filter((n) => planetContext.resourceNames.has(n)) : resourceNames;
+  const resource = planetResourceNames.length > 0 ? (dataRaw.resource?.[planetResourceNames[0]] as ResourcePrototypeShape | undefined) : undefined;
   if (resource?.minable) {
     const category = resource.category ?? "basic-solid";
     const drillCandidates = getResourceCategoryIndex(dataRaw).get(category) ?? [];
@@ -290,27 +332,30 @@ function resolveProducer(
       });
     }
     return {
-      kind: "mining",
-      alternateRecipes: allProducerCandidates.length > 0 ? allProducerCandidates : undefined,
-      machine: { type: drill.type, name: drill.name, displayName: null, speed: miningSpeed },
-      cycleTimeSeconds,
-      outputPerCycle,
-      children,
+      producer: {
+        kind: "mining",
+        alternateRecipes: allProducerCandidates.length > 0 ? allProducerCandidates : undefined,
+        machine: { type: drill.type, name: drill.name, displayName: null, speed: miningSpeed },
+        cycleTimeSeconds,
+        outputPerCycle,
+        children,
+      },
     };
   }
 
   if (producerRecipes.length > 0) {
     const chosenName = pickBestProducerRecipe(dataRaw, producerRecipes, name);
-    return buildRecipeProducer(dataRaw, chosenName, type, name, allProducerCandidates);
+    return { producer: buildRecipeProducer(dataRaw, chosenName, type, name, allProducerCandidates) };
   }
 
   if (spoilageProducers.length > 0) {
-    return buildSpoilageProducer(dataRaw, spoilageProducers[0], allProducerCandidates);
+    return { producer: buildSpoilageProducer(dataRaw, spoilageProducers[0], allProducerCandidates) };
   }
 
   if (type === "fluid") {
     const tiles = getTileFluidIndex(dataRaw).get(name) ?? [];
-    if (tiles.length > 0) {
+    const planetPumpable = !planetContext || planetContext.pumpableFluids.has(name);
+    if (tiles.length > 0 && planetPumpable) {
       const pumps = getPumpingCandidates(dataRaw);
       let best: { type: string; name: string; prototype: FluidPumpPrototypeShape } | null = null;
       for (const ref of pumps) {
@@ -325,16 +370,31 @@ function resolveProducer(
       }
       const pumpingSpeed = best.prototype.pumping_speed ?? 1;
       return {
-        kind: "pumping",
-        machine: { type: best.type, name: best.name, displayName: null, speed: pumpingSpeed },
-        cycleTimeSeconds: 1,
-        outputPerCycle: pumpingSpeed,
-        children: [],
+        producer: {
+          kind: "pumping",
+          machine: { type: best.type, name: best.name, displayName: null, speed: pumpingSpeed },
+          cycleTimeSeconds: 1,
+          outputPerCycle: pumpingSpeed,
+          children: [],
+        },
+      };
+    }
+    if (tiles.length > 0 && planetContext) {
+      return {
+        producer: null,
+        unresolvedReason: `"${name}" is pumpable from tiles [${tiles.join(", ")}], but those don't autoplace on ${planetContext.planetName} — needs an import or an alternate producer.`,
       };
     }
   }
 
-  return null;
+  if (planetContext && resourceNames.length > 0 && planetResourceNames.length === 0) {
+    return {
+      producer: null,
+      unresolvedReason: `"${name}" is minable via [${resourceNames.join(", ")}], but none of those autoplace on ${planetContext.planetName} — needs an import or an alternate producer.`,
+    };
+  }
+
+  return { producer: null };
 }
 
 /**
@@ -359,6 +419,7 @@ function discoverStructure(
   recipeSelections: Record<string, string>,
   nodes: Map<string, StructureNode>,
   queued: Set<string>,
+  planetContext: PlanetContext | undefined,
 ): void {
   while (queue.length > 0) {
     const { type, name, depth } = queue.shift()!;
@@ -369,9 +430,9 @@ function discoverStructure(
       continue;
     }
 
-    const producer = resolveProducer(dataRaw, type, name, recipeSelections);
+    const { producer, unresolvedReason } = resolveProducer(dataRaw, type, name, recipeSelections, planetContext);
     if (!producer) {
-      nodes.set(key, { key, type, name, depth, kind: "unresolved", cycleTimeSeconds: 1, outputPerCycle: 1, children: [] });
+      nodes.set(key, { key, type, name, depth, kind: "unresolved", cycleTimeSeconds: 1, outputPerCycle: 1, unresolvedReason, children: [] });
       continue;
     }
 
@@ -480,6 +541,19 @@ export async function calculateProductionChain(
   const recipeSelections = options.recipeSelections ?? {};
   const maxDepth = options.maxDepth ?? DEFAULT_MAX_DEPTH;
 
+  let planetContext: PlanetContext | undefined;
+  if (options.planetName) {
+    const planetResources = await deps.listPlanetResources(options.planetName);
+    planetContext = {
+      planetName: options.planetName,
+      resourceNames: new Set([
+        ...planetResources.resources.map((r) => r.name),
+        ...planetResources.otherMinableEntities.map((e) => e.name),
+      ]),
+      pumpableFluids: new Set(planetResources.pumpableTileFluids),
+    };
+  }
+
   const structureNodes = new Map<string, StructureNode>();
   const queued = new Set<string>([rootKey]);
   // Root is pinned to the caller's chosen recipe rather than whatever
@@ -506,7 +580,7 @@ export async function calculateProductionChain(
       return true;
     })
     .map((child) => ({ type: child.type, name: child.name, depth: 1 }));
-  discoverStructure(dataRaw, initialQueue, maxDepth, recipeSelections, structureNodes, queued);
+  discoverStructure(dataRaw, initialQueue, maxDepth, recipeSelections, structureNodes, queued, planetContext);
 
   const { demand, order, approximate } = propagateDemand(rootKey, options.targetRatePerSecond, structureNodes);
 
@@ -533,6 +607,7 @@ export async function calculateProductionChain(
       machinesNeeded: hasProducer ? Math.ceil(machinesNeededExact) : undefined,
       byproducts: s.byproducts?.map((b) => ({ type: b.type, name: b.name, ratePerSecond: b.amount * cyclesPerSecond })),
       spoilTicks: s.spoilTicks,
+      unresolvedReason: s.unresolvedReason,
       childKeys: s.children.map((c) => c.key),
       approximate: approximate.has(key) ? true : undefined,
     };

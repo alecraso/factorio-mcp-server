@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { calculateRatio, type CalculateRatioDeps } from "./ratio.js";
+import { listPlanetResources } from "./planets.js";
 import type { DataRaw, DataRawResult } from "./types.js";
 
 const SOURCE: DataRawResult["source"] = {
@@ -48,6 +49,47 @@ const DATA_RAW: DataRaw = {
       ],
       energy_required: 5,
     },
+    // For planetName tests: raw-ore is both minable AND has a recipe
+    // producer (mirrors e.g. sulfuric-acid, which has both a Vulcanus
+    // geyser and a normal chemistry recipe) — should never be flagged as
+    // unavailable even off-planet, since the recipe producer is real.
+    "raw-widget": {
+      categories: ["crafting-with-fluid"],
+      ingredients: [
+        { type: "item", name: "raw-ore", amount: 1 },
+        { type: "fluid", name: "special-fluid", amount: 1 },
+      ],
+      results: [{ type: "item", name: "raw-widget", amount: 1 }],
+      energy_required: 1,
+    },
+    "raw-ore-recipe": {
+      categories: ["crafting-with-fluid"],
+      ingredients: [{ type: "item", name: "iron-plate", amount: 1 }],
+      results: [{ type: "item", name: "raw-ore", amount: 1 }],
+      energy_required: 1,
+    },
+  },
+  resource: {
+    "raw-ore-patch": { category: "basic-solid", minable: { mining_time: 1, result: "raw-ore" } },
+  },
+  tile: {
+    // special-fluid has NO recipe producer — tile-pumping is its only source.
+    "special-fluid-tile": { fluid: "special-fluid" },
+  },
+  planet: {
+    "ore-planet": {
+      map_gen_settings: {
+        autoplace_settings: {
+          entity: { settings: { "raw-ore-patch": {} } },
+          tile: { settings: { "special-fluid-tile": {} } },
+        },
+      },
+    },
+    "bare-planet": {
+      map_gen_settings: {
+        autoplace_settings: { entity: { settings: {} }, tile: { settings: {} } },
+      },
+    },
   },
   "assembling-machine": {
     "slow-machine": {
@@ -75,9 +117,12 @@ const DATA_RAW: DataRaw = {
 };
 
 function deps(dataRaw: DataRaw = DATA_RAW): CalculateRatioDeps {
+  const getDataRaw = async () => ({ dataRaw, source: SOURCE });
+  const getLocaleData = async () => null;
   return {
-    getDataRaw: async () => ({ dataRaw, source: SOURCE }),
-    getLocaleData: async () => null,
+    getDataRaw,
+    getLocaleData,
+    listPlanetResources: (planetName: string) => listPlanetResources(planetName, { getDataRaw, getLocaleData }),
   };
 }
 
@@ -250,4 +295,44 @@ test("throws a clear error when no machine can craft the recipe's categories at 
     () => calculateRatio({ recipeName: "widget", targetRatePerSecond: 1 }, deps(dataRaw)),
     /No crafting machine found for categories/,
   );
+});
+
+test("planetName omitted: unavailableOnPlanet is undefined", async () => {
+  const result = await calculateRatio({ recipeName: "raw-widget", targetRatePerSecond: 1 }, deps());
+  assert.equal(result.unavailableOnPlanet, undefined);
+});
+
+test("planetName given, ingredients' raw sources autoplace there: unavailableOnPlanet is undefined", async () => {
+  const result = await calculateRatio({ recipeName: "raw-widget", targetRatePerSecond: 1, planetName: "ore-planet" }, deps());
+  assert.equal(result.unavailableOnPlanet, undefined);
+});
+
+test("planetName given, a resource-only ingredient doesn't autoplace there: flagged in unavailableOnPlanet", async () => {
+  // raw-ore is resource-locked here specifically because its recipe
+  // producer (raw-ore-recipe) is temporarily removed for this case.
+  const dataRaw: DataRaw = {
+    ...DATA_RAW,
+    recipe: Object.fromEntries(Object.entries(DATA_RAW.recipe).filter(([name]) => name !== "raw-ore-recipe")),
+  };
+  const result = await calculateRatio({ recipeName: "raw-widget", targetRatePerSecond: 1, planetName: "bare-planet" }, deps(dataRaw));
+  const raw = result.unavailableOnPlanet?.find((u) => u.name === "raw-ore");
+  assert.ok(raw, "expected raw-ore to be flagged");
+  assert.match(raw.reason, /raw-ore-patch/);
+  assert.match(raw.reason, /bare-planet/);
+});
+
+test("planetName given, an ingredient with a real recipe producer is never flagged even if its resource form is off-planet", async () => {
+  // raw-ore-recipe is present here (unlike the test above) — raw-ore has a
+  // genuine recipe producer, mirroring sulfuric-acid having both a Vulcanus
+  // geyser and a normal chemistry recipe.
+  const result = await calculateRatio({ recipeName: "raw-widget", targetRatePerSecond: 1, planetName: "bare-planet" }, deps());
+  assert.equal(result.unavailableOnPlanet?.some((u) => u.name === "raw-ore"), false);
+});
+
+test("planetName given, a tile-pump-only fluid doesn't autoplace there: flagged in unavailableOnPlanet", async () => {
+  const result = await calculateRatio({ recipeName: "raw-widget", targetRatePerSecond: 1, planetName: "bare-planet" }, deps());
+  const fluid = result.unavailableOnPlanet?.find((u) => u.name === "special-fluid");
+  assert.ok(fluid, "expected special-fluid to be flagged");
+  assert.match(fluid.reason, /special-fluid-tile/);
+  assert.match(fluid.reason, /bare-planet/);
 });

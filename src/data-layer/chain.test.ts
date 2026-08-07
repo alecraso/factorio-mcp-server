@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { calculateProductionChain, type CalculateProductionChainDeps, type ChainNode } from "./chain.js";
+import { listPlanetResources } from "./planets.js";
 import type { DataRaw, DataRawResult } from "./types.js";
 
 const SOURCE: DataRawResult["source"] = {
@@ -126,12 +127,39 @@ const DATA_RAW: DataRaw = {
     // also mined via ore-patch above, so mining should still win by default.
     "ore-bacteria": { spoil_ticks: 3600, spoil_result: "ore" },
   },
+  // Two planets for planetName-gating tests: one where ore-patch/water-tile
+  // actually autoplace, one where neither does (mirrors real Gleba having
+  // no calcite, Fulgora having no sulfuric-acid-geyser).
+  planet: {
+    "ore-planet": {
+      map_gen_settings: {
+        autoplace_settings: {
+          entity: { settings: { "ore-patch": {} } },
+          tile: { settings: { "water-tile": {} } },
+        },
+      },
+    },
+    "bare-planet": {
+      map_gen_settings: {
+        autoplace_settings: {
+          entity: { settings: {} },
+          tile: { settings: {} },
+        },
+      },
+    },
+  },
 };
 
 function deps(dataRaw: DataRaw = DATA_RAW): CalculateProductionChainDeps {
+  const getDataRaw = async () => ({ dataRaw, source: SOURCE });
+  const getLocaleData = async () => null;
   return {
-    getDataRaw: async () => ({ dataRaw, source: SOURCE }),
-    getLocaleData: async () => null,
+    getDataRaw,
+    getLocaleData,
+    // Wired to the real listPlanetResources against this same mocked
+    // dataRaw, rather than a separate hand-rolled fake — keeps these tests
+    // honest about what the real planet-resolution logic actually reports.
+    listPlanetResources: (planetName: string) => listPlanetResources(planetName, { getDataRaw, getLocaleData }),
   };
 }
 
@@ -326,4 +354,114 @@ test("throws a clear error for an unknown root recipe", async () => {
     () => calculateProductionChain({ recipeName: "not-a-real-recipe", targetRatePerSecond: 1 }, deps()),
     /No recipe found named "not-a-real-recipe"/,
   );
+});
+
+test("planetName omitted: mining resolves exactly as before (no behavior change)", async () => {
+  const result = await calculateProductionChain({ recipeName: "widget", targetRatePerSecond: 1 }, deps());
+  const ore = byKey(result.nodes, "item:ore");
+  assert.equal(ore.kind, "mining");
+});
+
+test("planetName given, resource autoplays there: mining still resolves normally", async () => {
+  const result = await calculateProductionChain({ recipeName: "widget", targetRatePerSecond: 1, planetName: "ore-planet" }, deps());
+  const ore = byKey(result.nodes, "item:ore");
+  assert.equal(ore.kind, "mining");
+});
+
+test("planetName given, resource doesn't autoplay there: falls through to a recipe producer instead of mining off-planet", async () => {
+  const dataRaw: DataRaw = {
+    ...DATA_RAW,
+    recipe: {
+      ...DATA_RAW.recipe,
+      "ore-from-recipe": {
+        categories: ["crafting"],
+        ingredients: [{ type: "item", name: "plate", amount: 1 }],
+        results: [{ type: "item", name: "ore", amount: 2 }],
+        energy_required: 1,
+      },
+    },
+  };
+  const result = await calculateProductionChain({ recipeName: "widget", targetRatePerSecond: 1, planetName: "bare-planet" }, deps(dataRaw));
+  const ore = byKey(result.nodes, "item:ore");
+  assert.equal(ore.kind, "recipe");
+  assert.equal(ore.recipeName, "ore-from-recipe");
+});
+
+test("planetName given, resource doesn't autoplay there and no other producer exists: flags unresolved with a reason, not silent off-planet mining", async () => {
+  // Deliberately excludes ore-bacteria (spoilage isn't planet-filtered, so
+  // it would otherwise correctly fill in as a valid fallback producer here
+  // — this test is specifically about the "truly no producer at all" case).
+  const dataRaw: DataRaw = { ...DATA_RAW, item: {} };
+  const result = await calculateProductionChain({ recipeName: "widget", targetRatePerSecond: 1, planetName: "bare-planet" }, deps(dataRaw));
+  const ore = byKey(result.nodes, "item:ore");
+  assert.equal(ore.kind, "unresolved");
+  assert.match(ore.unresolvedReason ?? "", /ore-patch/);
+  assert.match(ore.unresolvedReason ?? "", /bare-planet/);
+});
+
+test("planetName given, tile-pumped fluid doesn't autoplay there and no recipe producer exists: flags unresolved with a reason", async () => {
+  const dataRaw: DataRaw = {
+    ...DATA_RAW,
+    recipe: {
+      ...DATA_RAW.recipe,
+      "water-user": {
+        categories: ["crafting"],
+        ingredients: [{ type: "fluid", name: "water", amount: 10 }],
+        results: [{ type: "item", name: "water-user", amount: 1 }],
+        energy_required: 1,
+      },
+    },
+  };
+  const result = await calculateProductionChain(
+    { recipeName: "water-user", targetRatePerSecond: 1, planetName: "bare-planet" },
+    deps(dataRaw),
+  );
+  const water = byKey(result.nodes, "fluid:water");
+  assert.equal(water.kind, "unresolved");
+  assert.match(water.unresolvedReason ?? "", /water-tile/);
+  assert.match(water.unresolvedReason ?? "", /bare-planet/);
+});
+
+test("planetName given, tile-pumped fluid does autoplay there: pumping still resolves normally", async () => {
+  const dataRaw: DataRaw = {
+    ...DATA_RAW,
+    recipe: {
+      ...DATA_RAW.recipe,
+      "water-user": {
+        categories: ["crafting"],
+        ingredients: [{ type: "fluid", name: "water", amount: 10 }],
+        results: [{ type: "item", name: "water-user", amount: 1 }],
+        energy_required: 1,
+      },
+    },
+  };
+  const result = await calculateProductionChain(
+    { recipeName: "water-user", targetRatePerSecond: 1, planetName: "ore-planet" },
+    deps(dataRaw),
+  );
+  const water = byKey(result.nodes, "fluid:water");
+  assert.equal(water.kind, "pumping");
+});
+
+test("planetName given, recipeSelections still wins outright over planet filtering", async () => {
+  const dataRaw: DataRaw = {
+    ...DATA_RAW,
+    recipe: {
+      ...DATA_RAW.recipe,
+      "ore-from-recipe": {
+        categories: ["crafting"],
+        ingredients: [{ type: "item", name: "plate", amount: 1 }],
+        results: [{ type: "item", name: "ore", amount: 2 }],
+        energy_required: 1,
+      },
+    },
+  };
+  // ore-planet DOES have ore-patch, but force the recipe producer anyway.
+  const result = await calculateProductionChain(
+    { recipeName: "widget", targetRatePerSecond: 1, planetName: "ore-planet", recipeSelections: { "item:ore": "ore-from-recipe" } },
+    deps(dataRaw),
+  );
+  const ore = byKey(result.nodes, "item:ore");
+  assert.equal(ore.kind, "recipe");
+  assert.equal(ore.recipeName, "ore-from-recipe");
 });
