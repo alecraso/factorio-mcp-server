@@ -16,6 +16,7 @@ import { PublicAutoApproveOAuthProvider } from "./oauth-provider.js";
 // runtime image, which COPYs static/ alongside dist/ (see Dockerfile).
 const STATIC_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "static");
 const LLMS_TXT = readFileSync(join(STATIC_DIR, "llms.txt"), "utf8");
+const HOMEPAGE_HTML = readFileSync(join(STATIC_DIR, "homepage.html"), "utf8");
 
 export interface StartHttpServerOptions {
   port: number;
@@ -118,6 +119,11 @@ export function startHttpServer(options: StartHttpServerOptions): void {
   // Served as plain text, not HTML, per the convention (#33).
   app.get("/llms.txt", (_req, res) => {
     res.type("text/plain").send(LLMS_TXT);
+  // Anyone who finds the hosted URL and visits it in a browser (rather than
+  // already knowing to add it as an MCP connector) previously got Express's
+  // raw "Cannot GET /" — this explains what the service is instead (#34).
+  app.get("/", (_req, res) => {
+    res.type("html").send(HOMEPAGE_HTML);
   });
 
   const requireAuth = requireBearerAuth({
