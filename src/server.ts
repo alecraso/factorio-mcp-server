@@ -178,11 +178,18 @@ export function createMcpServer(): McpServer {
     {
       title: "Lookup API docs",
       description:
-        "Look up a Factorio Lua API name (a LuaXxx runtime class, a runtime concept, a prototype " +
-        'type like "RecipePrototype", or a prototype helper type) across the official runtime-api.json ' +
-        "and prototype-api.json docs from lua-api.factorio.com. A name can appear in more than one " +
-        "section; all matches are returned, tagged with which doc/section each came from and the " +
-        "Factorio version those docs reflect.",
+        "Look up a Factorio Lua API name across the official runtime-api.json and prototype-api.json " +
+        "docs from lua-api.factorio.com: a LuaXxx runtime class, one of its own methods by bare name " +
+        '(e.g. "draw_sprite" resolves directly, tagged with which class it belongs to — no need to ' +
+        'already know it lives on LuaRendering), a runtime concept, an event (e.g. ' +
+        '"on_space_platform_changed_state"), a defines.* group (e.g. "space_platform_state", or a ' +
+        'nested one like "direction" under defines.riding), a prototype type like "RecipePrototype", ' +
+        "or a prototype helper type. A name can appear in more than one section (or more than once " +
+        'within the same section — several classes each have their own "destroy" method); all matches ' +
+        "are returned, tagged with which doc/section each came from, disambiguating context where a " +
+        "bare name alone isn't enough (owning class for a method, full dotted path for a nested " +
+        "define), and the Factorio version those docs reflect. Exact-name lookup only — not fuzzy/" +
+        "substring search across the whole API surface.",
       inputSchema: {
         name: z.string().describe('API name, e.g. "LuaEntity", "RecipePrototype", "ItemIDAndCount"'),
       },
