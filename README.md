@@ -13,7 +13,9 @@ planet-aware resource lookups.
 | `summarize_recipe` | Curated, Factoriopedia-style recipe view — display name, Made in, Unlocked by, Recycling recipe |
 | `lookup_prototype` | Any `data.raw` prototype by type + name |
 | `search_prototype` | Find a prototype's type by name, or fuzzy-search names by substring |
+| `list_prototypes_of_type` | Every prototype name of a given type |
 | `lookup_api` | Official runtime/prototype Lua API docs from lua-api.factorio.com |
+| `search_changelog` | Search Factorio's version changelog |
 | `calculate_ratio` | Machines needed for a single recipe at a target output rate, with module/beacon effects |
 | `calculate_production_chain` | Full recursive production chain down to raw resources, for a target output rate |
 | `list_recipes_consuming` | What consumes a given item/fluid as an ingredient |
