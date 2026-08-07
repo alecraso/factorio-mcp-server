@@ -121,6 +121,11 @@ const DATA_RAW: DataRaw = {
   "offshore-pump": {
     pump: { pumping_speed: 5 },
   },
+  item: {
+    // Spoils 1:1 into "ore" — mirrors iron-bacteria -> iron-ore, but "ore" is
+    // also mined via ore-patch above, so mining should still win by default.
+    "ore-bacteria": { spoil_ticks: 3600, spoil_result: "ore" },
+  },
 };
 
 function deps(dataRaw: DataRaw = DATA_RAW): CalculateProductionChainDeps {
@@ -217,6 +222,56 @@ test("respects an explicit recipeSelections override even when a mining/pumping 
   const ore = byKey(result.nodes, "item:ore");
   assert.equal(ore.kind, "recipe");
   assert.equal(ore.recipeName, "ore-from-recipe");
+});
+
+test("prefers mining over a spoilage source by default, but still lists the spoilage source as an alternate", async () => {
+  const result = await calculateProductionChain({ recipeName: "widget", targetRatePerSecond: 1 }, deps());
+  const ore = byKey(result.nodes, "item:ore");
+  assert.equal(ore.kind, "mining");
+  assert.deepEqual(ore.alternateRecipes, ["ore-bacteria"]);
+});
+
+test("resolves an ingredient with no recipe or resource producer via spoilage, 1:1 with the spoiling item's own rate", async () => {
+  const dataRaw: DataRaw = {
+    ...DATA_RAW,
+    recipe: {
+      ...DATA_RAW.recipe,
+      "goo-user": {
+        categories: ["crafting"],
+        ingredients: [{ type: "item", name: "goo", amount: 3 }],
+        results: [{ type: "item", name: "goo-user", amount: 1 }],
+        energy_required: 1,
+      },
+    },
+    item: {
+      ...DATA_RAW.item,
+      "goo-bacteria": { spoil_ticks: 7200, spoil_result: "goo" },
+    },
+  };
+  const result = await calculateProductionChain({ recipeName: "goo-user", targetRatePerSecond: 2 }, deps(dataRaw));
+  const goo = byKey(result.nodes, "item:goo");
+  assert.equal(goo.kind, "spoilage");
+  assert.equal(goo.recipeName, "goo-bacteria");
+  assert.equal(goo.spoilTicks, 7200);
+  // Output rate equals input rate for spoilage — no machinesNeeded concept.
+  assert.equal(goo.machinesNeeded, undefined);
+  assert.equal(goo.machinesNeededExact, undefined);
+  assert.ok(Math.abs(goo.ratePerSecond - 6) < 1e-9); // 2 goo-user/s * 3 goo/craft
+
+  const gooBacteria = byKey(result.nodes, "item:goo-bacteria");
+  assert.ok(Math.abs(gooBacteria.ratePerSecond - 6) < 1e-9); // 1:1 conversion
+  assert.equal(gooBacteria.kind, "unresolved"); // goo-bacteria itself has no known producer
+});
+
+test("respects a recipeSelections override naming a spoilage source even when mining would otherwise win by default", async () => {
+  const result = await calculateProductionChain(
+    { recipeName: "widget", targetRatePerSecond: 1, recipeSelections: { "item:ore": "ore-bacteria" } },
+    deps(),
+  );
+  const ore = byKey(result.nodes, "item:ore");
+  assert.equal(ore.kind, "spoilage");
+  assert.equal(ore.recipeName, "ore-bacteria");
+  assert.equal(ore.spoilTicks, 3600);
 });
 
 test("throws when recipeSelections names a recipe that doesn't actually produce the ingredient", async () => {

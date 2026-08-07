@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { listRecipesConsuming, listRecipesMadeIn, type RecipeQueryDeps } from "./recipe-queries.js";
+import { listRecipesConsuming, listRecipesMadeIn, listSpoilageChains, type RecipeQueryDeps } from "./recipe-queries.js";
 import type { DataRaw, DataRawResult, LocaleData } from "./types.js";
 
 const SOURCE: DataRawResult["source"] = {
@@ -39,11 +39,22 @@ const DATA_RAW: DataRaw = {
   furnace: {
     "electric-furnace": { crafting_categories: ["smelting"] },
   },
+  item: {
+    "iron-bacteria": { spoil_ticks: 3600, spoil_result: "iron-ore" },
+    "copper-bacteria": { spoil_ticks: 3600, spoil_result: "copper-ore" },
+    // Spoils away entirely via spoil_to_trigger_result instead — no spoil_result.
+    "biter-egg": { spoil_ticks: 108000 },
+    "iron-plate": { stack_size: 100 },
+  },
 };
 
 const LOCALE: LocaleData = {
   recipe: {
     names: { "casting-iron": "Casting iron", "casting-iron-stick": "Casting iron stick" },
+    descriptions: {},
+  },
+  item: {
+    names: { "iron-bacteria": "Iron bacteria", "iron-ore": "Iron ore" },
     descriptions: {},
   },
 };
@@ -100,4 +111,18 @@ test("listRecipesMadeIn throws for a prototype with no crafting_categories", asy
     () => listRecipesMadeIn("item", "iron-plate", deps(dataRaw, null)),
     /isn't a crafting machine/,
   );
+});
+
+test("listSpoilageChains returns every item that spoils into another item, with display names", async () => {
+  const result = await listSpoilageChains(deps());
+  assert.deepEqual(result.chains, [
+    { itemName: "copper-bacteria", itemDisplayName: null, spoilTicks: 3600, spoilResult: "copper-ore", spoilResultDisplayName: null },
+    { itemName: "iron-bacteria", itemDisplayName: "Iron bacteria", spoilTicks: 3600, spoilResult: "iron-ore", spoilResultDisplayName: "Iron ore" },
+  ]);
+});
+
+test("listSpoilageChains excludes items that spoil away entirely (no spoil_result) and items that don't spoil at all", async () => {
+  const result = await listSpoilageChains(deps());
+  assert.ok(!result.chains.some((c) => c.itemName === "biter-egg"));
+  assert.ok(!result.chains.some((c) => c.itemName === "iron-plate"));
 });

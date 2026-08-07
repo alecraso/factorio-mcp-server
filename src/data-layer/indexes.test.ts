@@ -5,6 +5,7 @@ import {
   buildRecipeUnlockIndex,
   buildIngredientConsumerIndex,
   buildRecipesByCategoryIndex,
+  buildSpoilageProducerIndex,
 } from "./indexes.js";
 import type { DataRaw } from "./types.js";
 
@@ -82,6 +83,28 @@ test("buildIngredientConsumerIndex maps an ingredient to every recipe that consu
   assert.deepEqual(index.get("fluid:molten-iron"), ["casting-iron", "casting-iron-stick"]);
   assert.deepEqual(index.get("fluid:molten-copper"), ["casting-copper"]);
   assert.equal(index.get("item:nothing-consumes-this"), undefined);
+});
+
+test("buildSpoilageProducerIndex maps a spoil_result to every item that spoils into it", () => {
+  const dataRaw: DataRaw = {
+    item: {
+      "iron-bacteria": { spoil_ticks: 3600, spoil_result: "iron-ore" },
+      "copper-bacteria": { spoil_ticks: 3600, spoil_result: "copper-ore" },
+      nutrients: { spoil_ticks: 18000, spoil_result: "spoilage" },
+      // No spoil_result — spoils away entirely via spoil_to_trigger_result instead.
+      "biter-egg": { spoil_ticks: 108000 },
+      // No spoilage fields at all.
+      "iron-plate": { stack_size: 100 },
+    },
+  };
+
+  const index = buildSpoilageProducerIndex(dataRaw);
+
+  assert.deepEqual(index.get("item:iron-ore"), ["iron-bacteria"]);
+  assert.deepEqual(index.get("item:copper-ore"), ["copper-bacteria"]);
+  assert.deepEqual(index.get("item:spoilage"), ["nutrients"]);
+  assert.equal(index.get("item:biter-egg"), undefined);
+  assert.equal(index.size, 3);
 });
 
 test("buildIngredientConsumerIndex excludes recycling recipes", () => {

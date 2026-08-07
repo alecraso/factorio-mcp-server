@@ -20,6 +20,7 @@ planet-aware resource lookups.
 | `calculate_production_chain` | Full recursive production chain down to raw resources, for a target output rate |
 | `list_recipes_consuming` | What consumes a given item/fluid as an ingredient |
 | `list_recipes_made_in` | Every recipe craftable in a given machine |
+| `list_spoilage_chains` | What spoils into what (e.g. Gleba's iron-bacteria -> iron-ore) |
 | `list_planet_resources` | What's actually minable/pumpable on a given planet |
 | `fetch_blueprint` / `decode_blueprint` / `encode_blueprint` | Blueprint import from factorioprints.com/factoriobin.com, and raw string <-> JSON conversion |
 | `list_mods` / `get_mod` | Mod portal search and details |

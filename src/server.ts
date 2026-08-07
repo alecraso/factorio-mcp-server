@@ -4,7 +4,7 @@ import { lookupRecipe, lookupPrototype, searchPrototype, listPrototypesOfType } 
 import { summarizeRecipe } from "./data-layer/summary.js";
 import { calculateRatio } from "./data-layer/ratio.js";
 import { calculateProductionChain } from "./data-layer/chain.js";
-import { listRecipesConsuming, listRecipesMadeIn } from "./data-layer/recipe-queries.js";
+import { listRecipesConsuming, listRecipesMadeIn, listSpoilageChains } from "./data-layer/recipe-queries.js";
 import { listPlanetResources, listAllPlanetResources } from "./data-layer/planets.js";
 import { lookupApi } from "./api-docs/index.js";
 import { searchChangelog } from "./changelog/index.js";
@@ -110,7 +110,9 @@ export function createMcpServer(): McpServer {
       description:
         "Look up any Factorio prototype by its data.raw type and internal name " +
         '(e.g. type "beacon", name "beacon"), tagged with which Factorio version/mods it reflects. ' +
-        "Use search_prototype first if you don't know the type.",
+        "Use search_prototype first if you don't know the type. Item prototypes that spoil (e.g. " +
+        "Gleba's iron-bacteria) carry spoil_ticks/spoil_result fields directly in the raw data — see " +
+        "list_spoilage_chains to discover them without knowing a name first.",
       inputSchema: {
         type: z.string().describe('Prototype type, e.g. "item", "recipe", "module", "technology"'),
         name: z.string().describe("Prototype internal name"),
@@ -372,8 +374,13 @@ export function createMcpServer(): McpServer {
         "entirely from ingredient resolution to avoid the cyclic complexity they'd introduce; when an " +
         "ingredient has more than one non-recycling producer recipe, one is auto-picked (preferring the " +
         "one where it's the main product, not an incidental byproduct) and the rest are listed under " +
-        '`alternateRecipes` — pass recipeSelections to force a specific one. A node with `kind: ' +
-        '"unresolved"` has no known recipe or resource producer in the data (e.g. Gleba\'s yumako, which ' +
+        '`alternateRecipes` — pass recipeSelections to force a specific one. An ingredient can also be ' +
+        'sourced by spoilage (e.g. Gleba\'s iron-bacteria -> iron-ore): `kind: "spoilage"` nodes are a ' +
+        "fixed-delay 1:1 conversion with no machine — `spoilTicks` is an informational buffer-time note, " +
+        "not a throughput constraint like `machinesNeeded` on recipe/mining/pumping nodes. Spoilage " +
+        "sources show up in `alternateRecipes` alongside recipes and can be forced the same way via " +
+        'recipeSelections; see list_spoilage_chains for "what spoils into what". A node with `kind: ' +
+        '"unresolved"` has no known recipe, resource, or spoilage producer in the data (e.g. Gleba\'s yumako, which ' +
         "is farmed rather than crafted or mined). Rare genuine cycles elsewhere in the data are broken " +
         "with a best-effort rate and flagged `approximate: true` rather than silently dropped.",
       inputSchema: {
@@ -433,6 +440,23 @@ export function createMcpServer(): McpServer {
     },
     async ({ machineType, machineName }) => ({
       content: [{ type: "text", text: JSON.stringify(await listRecipesMadeIn(machineType, machineName), null, 2) }],
+    }),
+  );
+
+  server.registerTool(
+    "list_spoilage_chains",
+    {
+      title: "List spoilage chains",
+      description:
+        'Every item that spoils into another item — "what spoils into what" discovery, e.g. Gleba\'s ' +
+        "iron-bacteria -> iron-ore (3600 ticks). This is the same data calculate_production_chain's " +
+        '`kind: "spoilage"` producer nodes draw from; use it to find spoilage sources to force via ' +
+        "recipeSelections when you know the target item but not what spoils into it. Items that spoil " +
+        "away entirely rather than into another item (e.g. biter-egg) are excluded.",
+      inputSchema: {},
+    },
+    async () => ({
+      content: [{ type: "text", text: JSON.stringify(await listSpoilageChains(), null, 2) }],
     }),
   );
 
