@@ -26,7 +26,10 @@ const RUNTIME_DOC = {
     },
     {
       name: "LuaSurface",
-      methods: [{ name: "reset" }],
+      description: "A domain of the world.",
+      methods: [{ name: "reset" }, { name: "find_entities" }],
+      attributes: [{ name: "name" }, { name: "index" }],
+      operators: [{ name: "index" }],
     },
   ],
   // Deliberately also present in prototype.types below, to exercise the
@@ -138,4 +141,35 @@ test("finds every class that declares a same-named method, not just the first", 
   const result = await lookupApi("reset");
   const contexts = result.matches.map((m) => m.context).sort();
   assert.deepEqual(contexts, ["LuaGameScript", "LuaSurface"]);
+});
+
+test("returns the full class doc when section is omitted", async () => {
+  const result = await lookupApi("LuaSurface");
+  const entry = result.matches[0].entry as Record<string, unknown>;
+  assert.equal((entry.methods as unknown[]).length, 2);
+  assert.equal((entry.attributes as unknown[]).length, 2);
+  assert.ok(entry.operators);
+});
+
+test('section: "attributes" drops methods and operators from a class match, keeps the rest', async () => {
+  const result = await lookupApi("LuaSurface", { section: "attributes" });
+  const entry = result.matches[0].entry as Record<string, unknown>;
+  assert.equal(entry.name, "LuaSurface");
+  assert.equal(entry.description, "A domain of the world.");
+  assert.deepEqual(entry.attributes, [{ name: "name" }, { name: "index" }]);
+  assert.equal(entry.methods, undefined);
+  assert.equal(entry.operators, undefined);
+});
+
+test('section: "methods" drops attributes and operators from a class match, keeps the rest', async () => {
+  const result = await lookupApi("LuaSurface", { section: "methods" });
+  const entry = result.matches[0].entry as Record<string, unknown>;
+  assert.deepEqual(entry.methods, [{ name: "reset" }, { name: "find_entities" }]);
+  assert.equal(entry.attributes, undefined);
+  assert.equal(entry.operators, undefined);
+});
+
+test("section scoping only affects class matches, not other sections", async () => {
+  const result = await lookupApi("draw_sprite", { section: "attributes" });
+  assert.deepEqual(result.matches, [{ section: "runtime.methods", entry: { name: "draw_sprite" }, context: "LuaRendering" }]);
 });

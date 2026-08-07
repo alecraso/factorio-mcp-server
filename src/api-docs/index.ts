@@ -1,8 +1,23 @@
 import { fetchCachedJson } from "../http-cache.js";
-import type { ApiDocMatch, PrototypeApiDoc, RuntimeApiDoc, RuntimeApiDefine } from "./types.js";
+import type { ApiDocMatch, PrototypeApiDoc, RuntimeApiDoc, RuntimeApiDefine, RuntimeApiClass } from "./types.js";
 
 const RUNTIME_API_URL = "https://lua-api.factorio.com/latest/runtime-api.json";
 const PROTOTYPE_API_URL = "https://lua-api.factorio.com/latest/prototype-api.json";
+
+export type ApiDocClassSection = "attributes" | "methods" | "all";
+
+export interface LookupApiOptions {
+  /**
+   * Trims a `runtime.classes` match down to just `attributes` or just
+   * `methods` (dropping the other, plus `operators`) — a class like
+   * LuaSurface carries ~90 methods' full docs, most of which is dead weight
+   * when only its attribute list is actually needed. Default `"all"`
+   * (today's full-object behavior). Every other section (concepts, events,
+   * defines, a bare-method match, prototypes, types) is unaffected — this
+   * only applies to entries shaped like a class.
+   */
+  section?: ApiDocClassSection;
+}
 
 export interface LookupApiResult {
   matches: ApiDocMatch[];
@@ -32,6 +47,16 @@ function collectDefineMatches(defines: RuntimeApiDefine[], name: string, path: s
   return matches;
 }
 
+/** Drops whichever of `methods`/`attributes`/`operators` the caller didn't ask for. `"all"` (or omitted) is a no-op — returns the class entry as-is, untouched. */
+function scopeClassEntry(entry: RuntimeApiClass, section: ApiDocClassSection | undefined): RuntimeApiClass {
+  if (!section || section === "all") return entry;
+  const scoped: RuntimeApiClass = { ...entry };
+  delete scoped.operators;
+  if (section === "attributes") delete scoped.methods;
+  else delete scoped.attributes;
+  return scoped;
+}
+
 /**
  * Looks up a name across both the runtime and prototype API docs — a
  * `LuaXxx` runtime class or one of its own methods by bare name, a runtime
@@ -41,7 +66,7 @@ function collectDefineMatches(defines: RuntimeApiDefine[], name: string, path: s
  * section — e.g. several classes each have their own "destroy" method), so
  * this returns every match rather than the first hit.
  */
-export async function lookupApi(name: string): Promise<LookupApiResult> {
+export async function lookupApi(name: string, options: LookupApiOptions = {}): Promise<LookupApiResult> {
   const [runtime, prototype] = await Promise.all([
     fetchCachedJson<RuntimeApiDoc>(RUNTIME_API_URL, "api-docs/runtime-api.json"),
     fetchCachedJson<PrototypeApiDoc>(PROTOTYPE_API_URL, "api-docs/prototype-api.json"),
@@ -50,7 +75,7 @@ export async function lookupApi(name: string): Promise<LookupApiResult> {
   const matches: ApiDocMatch[] = [];
 
   const runtimeClass = runtime.data.classes.find((c) => c.name === name);
-  if (runtimeClass) matches.push({ section: "runtime.classes", entry: runtimeClass });
+  if (runtimeClass) matches.push({ section: "runtime.classes", entry: scopeClassEntry(runtimeClass, options.section) });
 
   const runtimeConcept = runtime.data.concepts.find((c) => c.name === name);
   if (runtimeConcept) matches.push({ section: "runtime.concepts", entry: runtimeConcept });
