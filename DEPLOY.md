@@ -47,6 +47,22 @@ fly deploy
 | `MCP_PUBLIC_URL`   | yes                     | Set via `fly secrets set` post-launch — see above.                     |
 | `OAUTH_DB_PATH`    | no (default `./data/oauth.db`) | Set to `/data/oauth.db` in `fly.toml` `[env]`, matching the mounted volume. Use `:memory:` for ephemeral (e.g. tests). |
 | `FACTORIO_BINARY_PATH` | no                  | Not applicable on a hosted instance — no local install; the vendored static snapshot (#15) serves all data tools instead. |
+| `HONEYCOMB_API_KEY` | no                  | Enables OpenTelemetry tracing (#30) — unset means zero tracing overhead, no attempted export. Set via `fly secrets set`, same as `MCP_PUBLIC_URL`. |
+| `HONEYCOMB_API_ENDPOINT` | no (default `https://api.honeycomb.io`) | Set to `https://api.eu1.honeycomb.io` if using Honeycomb's EU instance. |
+| `OTEL_SERVICE_NAME` | no (default `factorio-mcp-server`) | Service name traces are reported under in Honeycomb. |
+
+## Tracing (optional)
+
+Distributed tracing via [Honeycomb](https://www.honeycomb.io/) — per-tool-call
+spans (name, success/failure, `source.kind`) plus auto-instrumented
+HTTP/Express spans (#30). Disabled unless `HONEYCOMB_API_KEY` is set:
+
+```bash
+fly secrets set HONEYCOMB_API_KEY=<your-key> OTEL_SERVICE_NAME=factorio-mcp-server
+```
+
+Then exercise a tool against the live instance and confirm spans show up in
+the Honeycomb UI.
 
 ## Verifying after deploy
 

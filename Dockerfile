@@ -21,4 +21,4 @@ COPY static ./static
 ENV MCP_TRANSPORT=http
 EXPOSE 8787
 
-CMD ["node", "dist/index.js"]
+CMD ["node", "--import", "./dist/tracing.js", "dist/index.js"]
