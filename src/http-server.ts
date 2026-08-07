@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import express, { type Request, type Response } from "express";
 import cors from "cors";
 import { rateLimit } from "express-rate-limit";
@@ -6,6 +9,13 @@ import { mcpAuthRouter, getOAuthProtectedResourceMetadataUrl } from "@modelconte
 import { requireBearerAuth } from "@modelcontextprotocol/sdk/server/auth/middleware/bearerAuth.js";
 import { createMcpServer } from "./server.js";
 import { PublicAutoApproveOAuthProvider } from "./oauth-provider.js";
+
+// Same static/ dir the data-layer's static fallback reads from (see
+// src/data-layer/static-fallback.ts) — resolved relative to the compiled
+// file's own location so it works both from dist/ and from the Docker
+// runtime image, which COPYs static/ alongside dist/ (see Dockerfile).
+const STATIC_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "static");
+const LLMS_TXT = readFileSync(join(STATIC_DIR, "llms.txt"), "utf8");
 
 export interface StartHttpServerOptions {
   port: number;
@@ -101,6 +111,13 @@ export function startHttpServer(options: StartHttpServerOptions): void {
 
   app.get("/health", (_req, res) => {
     res.json({ status: "ok" });
+  });
+
+  // llms.txt convention (llmstxt.org) — a plaintext entry point curating
+  // the most relevant content for an LLM/agent, analogous to robots.txt.
+  // Served as plain text, not HTML, per the convention (#33).
+  app.get("/llms.txt", (_req, res) => {
+    res.type("text/plain").send(LLMS_TXT);
   });
 
   const requireAuth = requireBearerAuth({
