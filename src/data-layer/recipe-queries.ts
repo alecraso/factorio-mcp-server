@@ -2,7 +2,7 @@ import { getDataRaw, getLocaleData } from "./index.js";
 import { getIngredientConsumerIndex, getRecipesByCategoryIndex } from "./indexes.js";
 import { lookupLocaleText } from "./summary.js";
 import type { DataRawResult } from "./types.js";
-import type { CraftingMachinePrototypeShape } from "./prototype-types.js";
+import type { CraftingMachinePrototypeShape, ItemPrototypeShape } from "./prototype-types.js";
 
 export interface RecipeRef {
   name: string;
@@ -47,6 +47,47 @@ export async function listRecipesConsuming(
     })),
     source,
   };
+}
+
+export interface SpoilageChainRef {
+  itemName: string;
+  itemDisplayName: string | null;
+  spoilTicks: number;
+  spoilResult: string;
+  spoilResultDisplayName: string | null;
+}
+
+export interface ListSpoilageChainsResult {
+  chains: SpoilageChainRef[];
+  source: DataRawResult["source"];
+}
+
+/**
+ * Every item prototype that spoils into another item — the "what spoils
+ * into what" mirror of listRecipesConsuming, and the same data
+ * calculate_production_chain's spoilage producer candidates draw from
+ * (buildSpoilageProducerIndex). Items that spoil away entirely rather than
+ * into another item (spoil_result absent — biter-egg/pentapod-egg use
+ * spoil_to_trigger_result instead) are excluded, since they aren't a
+ * producer path for anything.
+ */
+export async function listSpoilageChains(deps: RecipeQueryDeps = defaultDeps): Promise<ListSpoilageChainsResult> {
+  const { dataRaw, source } = await deps.getDataRaw();
+  const locale = await deps.getLocaleData().catch(() => null);
+  const chains: SpoilageChainRef[] = [];
+  for (const [itemName, item] of Object.entries(dataRaw.item ?? {})) {
+    const { spoil_ticks: spoilTicks, spoil_result: spoilResult } = item as ItemPrototypeShape;
+    if (!spoilResult || spoilTicks === undefined) continue;
+    chains.push({
+      itemName,
+      itemDisplayName: lookupLocaleText(locale, "names", itemName),
+      spoilTicks,
+      spoilResult,
+      spoilResultDisplayName: lookupLocaleText(locale, "names", spoilResult),
+    });
+  }
+  chains.sort((a, b) => a.itemName.localeCompare(b.itemName));
+  return { chains, source };
 }
 
 export interface ListRecipesMadeInResult {

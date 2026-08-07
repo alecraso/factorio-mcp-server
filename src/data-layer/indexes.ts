@@ -1,5 +1,5 @@
 import type { DataRaw } from "./types.js";
-import type { RecipePrototypeShape, TilePrototypeShape, ResourcePrototypeShape } from "./prototype-types.js";
+import type { RecipePrototypeShape, TilePrototypeShape, ResourcePrototypeShape, ItemPrototypeShape } from "./prototype-types.js";
 
 export interface CraftingMachineRef {
   type: string;
@@ -97,6 +97,28 @@ export function buildResourceProducerIndex(dataRaw: DataRaw): Map<string, string
       list.push(resourceName);
       index.set(key, list);
     }
+  }
+  return index;
+}
+
+/**
+ * "item:name" (of a spoil_result) -> every item prototype name that spoils
+ * into it, e.g. "item:iron-ore" -> ["iron-bacteria"]. Spoilage is a
+ * fixed-delay, 1:1 conversion with no machine or recipe behind it, so it's
+ * indexed separately from buildIngredientProducerIndex rather than folded
+ * into it — chain.ts offers it as its own producer `kind`. Items that spoil
+ * away entirely (spoil_result absent) are excluded, same as
+ * buildIngredientProducerIndex skipping non-array results.
+ */
+export function buildSpoilageProducerIndex(dataRaw: DataRaw): Map<string, string[]> {
+  const index = new Map<string, string[]>();
+  for (const [itemName, item] of Object.entries(dataRaw.item ?? {})) {
+    const spoilResult = (item as ItemPrototypeShape).spoil_result;
+    if (!spoilResult) continue;
+    const key = `item:${spoilResult}`;
+    const list = index.get(key) ?? [];
+    list.push(itemName);
+    index.set(key, list);
   }
   return index;
 }
@@ -204,6 +226,7 @@ const resourceCategoryIndexCache = new WeakMap<DataRaw, Map<string, CraftingMach
 const tileFluidIndexCache = new WeakMap<DataRaw, Map<string, string[]>>();
 const pumpingCandidatesCache = new WeakMap<DataRaw, CraftingMachineRef[]>();
 const ingredientProducerIndexCache = new WeakMap<DataRaw, Map<string, string[]>>();
+const spoilageProducerIndexCache = new WeakMap<DataRaw, Map<string, string[]>>();
 const resourceProducerIndexCache = new WeakMap<DataRaw, Map<string, string[]>>();
 const ingredientConsumerIndexCache = new WeakMap<DataRaw, Map<string, string[]>>();
 const recipesByCategoryIndexCache = new WeakMap<DataRaw, Map<string, string[]>>();
@@ -258,6 +281,15 @@ export function getIngredientProducerIndex(dataRaw: DataRaw): Map<string, string
   if (!index) {
     index = buildIngredientProducerIndex(dataRaw);
     ingredientProducerIndexCache.set(dataRaw, index);
+  }
+  return index;
+}
+
+export function getSpoilageProducerIndex(dataRaw: DataRaw): Map<string, string[]> {
+  let index = spoilageProducerIndexCache.get(dataRaw);
+  if (!index) {
+    index = buildSpoilageProducerIndex(dataRaw);
+    spoilageProducerIndexCache.set(dataRaw, index);
   }
   return index;
 }

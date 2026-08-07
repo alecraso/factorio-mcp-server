@@ -1,6 +1,7 @@
 import { getDataRaw, getLocaleData } from "./index.js";
 import {
   getIngredientProducerIndex,
+  getSpoilageProducerIndex,
   getResourceProducerIndex,
   getResourceCategoryIndex,
   getTileFluidIndex,
@@ -14,6 +15,7 @@ import type {
   MiningDrillPrototypeShape,
   ResourcePrototypeShape,
   FluidPumpPrototypeShape,
+  ItemPrototypeShape,
 } from "./prototype-types.js";
 
 const DEFAULT_MAX_DEPTH = 15;
@@ -43,17 +45,20 @@ export interface ChainNode {
   displayName: string | null;
   /** Minimum depth from the root at which this node was first required — for grouping into a presentable build order. */
   depth: number;
-  kind: "recipe" | "mining" | "pumping" | "unresolved" | "depth-limit";
+  kind: "recipe" | "mining" | "pumping" | "spoilage" | "unresolved" | "depth-limit";
   /** Total demand for this node, aggregated across every branch that needs it — never duplicated per-branch. */
   ratePerSecond: number;
+  /** For kind "spoilage", the name of the item that spoils into this one rather than a crafting recipe. */
   recipeName?: string;
-  /** Other recipes that also produce this ingredient, not chosen — pass recipeSelections to override. */
+  /** Other recipes (or, for an item with a spoilage producer, the spoiling item's name) that also produce this ingredient, not chosen — pass recipeSelections to override. */
   alternateRecipes?: string[];
   machine?: ChainNodeMachine;
   cycleTimeSeconds?: number;
   outputPerCycle?: number;
   machinesNeededExact?: number;
   machinesNeeded?: number;
+  /** kind "spoilage" only: ticks until the source item spoils into this one — a buffer-time note, not a throughput constraint (output rate always equals input rate). */
+  spoilTicks?: number;
   /** Informational only — byproducts are not credited back against demand elsewhere in the chain. */
   byproducts?: { type: string; name: string; ratePerSecond: number }[];
   /** Keys of this node's ingredient nodes, for reconstructing structure from the flat list. */
@@ -97,6 +102,7 @@ interface StructureNode {
   cycleTimeSeconds: number;
   outputPerCycle: number;
   byproducts?: { type: string; name: string; amount: number }[];
+  spoilTicks?: number;
   children: ChildEdge[];
 }
 
@@ -186,30 +192,69 @@ function buildRecipeProducer(
 }
 
 /**
+ * Builds a spoilage-backed node: `spoilingItemName` spoils 1:1 into the
+ * target item after `spoil_ticks`. Unlike a recipe there's no machine or
+ * energy cost — output rate always equals input rate, so cycleTimeSeconds/
+ * outputPerCycle are set to trivial values purely so propagateDemand's
+ * generic math (which every node kind shares) passes demand straight
+ * through to the spoiling item unchanged; spoil_ticks itself is carried
+ * separately as an informational buffer-time note, not a throughput
+ * constraint.
+ */
+function buildSpoilageProducer(
+  dataRaw: DataRaw,
+  spoilingItemName: string,
+  allCandidates: string[],
+): Pick<StructureNode, "kind" | "recipeName" | "alternateRecipes" | "cycleTimeSeconds" | "outputPerCycle" | "spoilTicks" | "children"> {
+  const item = dataRaw.item?.[spoilingItemName] as ItemPrototypeShape | undefined;
+  return {
+    kind: "spoilage",
+    recipeName: spoilingItemName,
+    alternateRecipes: allCandidates.filter((c) => c !== spoilingItemName),
+    cycleTimeSeconds: 1,
+    outputPerCycle: 1,
+    spoilTicks: item?.spoil_ticks,
+    children: [{ key: `item:${spoilingItemName}`, type: "item", name: spoilingItemName, amountPerCycle: 1 }],
+  };
+}
+
+/**
  * Resolves how a single ingredient (`type`:`name`) is produced. Priority:
- * an explicit recipeSelections override > mining (when the name is a
- * `resource` prototype — preferred over any recipe alternate, since raw
- * resources sometimes also have a recipe "producer" that's really just
- * barrel-filling/emptying logistics, e.g. crude-oil can come from a
- * pumpjack *or* from emptying a crude-oil-barrel, and the barrel recipes
- * for filling/emptying are mutually circular) > a producing recipe (see
- * scoreProducerRecipe for how alternates are ranked) > a fluid pump
- * reading a tile's `fluid` field > unresolved if none apply.
+ * an explicit recipeSelections override (matched against recipes first,
+ * then spoilage sources) > mining (when the name is a `resource` prototype
+ * — preferred over any recipe alternate, since raw resources sometimes also
+ * have a recipe "producer" that's really just barrel-filling/emptying
+ * logistics, e.g. crude-oil can come from a pumpjack *or* from emptying a
+ * crude-oil-barrel, and the barrel recipes for filling/emptying are
+ * mutually circular) > a producing recipe (see scoreProducerRecipe for how
+ * alternates are ranked) > spoilage (an item Y where Y.spoil_result equals
+ * this one, e.g. iron-bacteria -> iron-ore — a fixed-delay, 1:1 conversion
+ * with no machine behind it, so it's only the default producer when no
+ * recipe or resource claims the ingredient first) > a fluid pump reading a
+ * tile's `fluid` field > unresolved if none apply. Recipe and spoilage
+ * candidates are always merged into `alternateRecipes` together (whichever
+ * producer kind is actually chosen), so either can be forced via
+ * recipeSelections the same way.
  */
 function resolveProducer(
   dataRaw: DataRaw,
   type: string,
   name: string,
   recipeSelections: Record<string, string>,
-): Pick<StructureNode, "kind" | "recipeName" | "alternateRecipes" | "machine" | "cycleTimeSeconds" | "outputPerCycle" | "byproducts" | "children"> | null {
+): Pick<StructureNode, "kind" | "recipeName" | "alternateRecipes" | "machine" | "cycleTimeSeconds" | "outputPerCycle" | "byproducts" | "spoilTicks" | "children"> | null {
   const key = `${type}:${name}`;
   const producerRecipes = getIngredientProducerIndex(dataRaw).get(key) ?? [];
+  const spoilageProducers = getSpoilageProducerIndex(dataRaw).get(key) ?? [];
+  const allProducerCandidates = [...producerRecipes, ...spoilageProducers];
   const forced = recipeSelections[key];
   if (forced) {
-    if (!producerRecipes.includes(forced)) {
-      throw new Error(`recipeSelections["${key}"] = "${forced}" doesn't produce ${type}:${name}.`);
+    if (producerRecipes.includes(forced)) {
+      return buildRecipeProducer(dataRaw, forced, type, name, allProducerCandidates);
     }
-    return buildRecipeProducer(dataRaw, forced, type, name, producerRecipes);
+    if (spoilageProducers.includes(forced)) {
+      return buildSpoilageProducer(dataRaw, forced, allProducerCandidates);
+    }
+    throw new Error(`recipeSelections["${key}"] = "${forced}" doesn't produce ${type}:${name}.`);
   }
 
   const resourceNames = getResourceProducerIndex(dataRaw).get(key) ?? [];
@@ -246,7 +291,7 @@ function resolveProducer(
     }
     return {
       kind: "mining",
-      alternateRecipes: producerRecipes.length > 0 ? producerRecipes : undefined,
+      alternateRecipes: allProducerCandidates.length > 0 ? allProducerCandidates : undefined,
       machine: { type: drill.type, name: drill.name, displayName: null, speed: miningSpeed },
       cycleTimeSeconds,
       outputPerCycle,
@@ -256,7 +301,11 @@ function resolveProducer(
 
   if (producerRecipes.length > 0) {
     const chosenName = pickBestProducerRecipe(dataRaw, producerRecipes, name);
-    return buildRecipeProducer(dataRaw, chosenName, type, name, producerRecipes);
+    return buildRecipeProducer(dataRaw, chosenName, type, name, allProducerCandidates);
+  }
+
+  if (spoilageProducers.length > 0) {
+    return buildSpoilageProducer(dataRaw, spoilageProducers[0], allProducerCandidates);
   }
 
   if (type === "fluid") {
@@ -443,7 +492,10 @@ export async function calculateProductionChain(
     depth: 0,
     kind: "recipe",
     recipeName: options.recipeName,
-    alternateRecipes: (getIngredientProducerIndex(dataRaw).get(rootKey) ?? []).filter((r) => r !== options.recipeName),
+    alternateRecipes: [
+      ...(getIngredientProducerIndex(dataRaw).get(rootKey) ?? []),
+      ...(getSpoilageProducerIndex(dataRaw).get(rootKey) ?? []),
+    ].filter((r) => r !== options.recipeName),
     ...rootShape,
   });
   const initialQueue = rootShape.children
@@ -480,6 +532,7 @@ export async function calculateProductionChain(
       machinesNeededExact: hasProducer ? machinesNeededExact : undefined,
       machinesNeeded: hasProducer ? Math.ceil(machinesNeededExact) : undefined,
       byproducts: s.byproducts?.map((b) => ({ type: b.type, name: b.name, ratePerSecond: b.amount * cyclesPerSecond })),
+      spoilTicks: s.spoilTicks,
       childKeys: s.children.map((c) => c.key),
       approximate: approximate.has(key) ? true : undefined,
     };

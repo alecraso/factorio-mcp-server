@@ -91,6 +91,17 @@ export interface FluidPumpPrototypeShape {
 }
 
 /**
+ * The spoilage fields on an item prototype (e.g. iron-bacteria -> iron-ore
+ * in 3600 ticks). `spoil_result` is absent for items that spoil away
+ * entirely via `spoil_to_trigger_result` instead (biter-egg, pentapod-egg)
+ * — those aren't a producer path for anything, so both fields are optional.
+ */
+export interface ItemPrototypeShape {
+  spoil_ticks?: number;
+  spoil_result?: string;
+}
+
+/**
  * The map-gen fields that determine what actually spawns on a planet.
  * `autoplace_settings.entity.settings`/`.tile.settings` are keyed by the
  * entity/tile names placed there — the keys are what matter, not the
