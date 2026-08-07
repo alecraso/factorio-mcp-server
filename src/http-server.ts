@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import express, { type Request, type Response } from "express";
 import cors from "cors";
 import { rateLimit } from "express-rate-limit";
@@ -6,6 +9,13 @@ import { mcpAuthRouter, getOAuthProtectedResourceMetadataUrl } from "@modelconte
 import { requireBearerAuth } from "@modelcontextprotocol/sdk/server/auth/middleware/bearerAuth.js";
 import { createMcpServer } from "./server.js";
 import { PublicAutoApproveOAuthProvider } from "./oauth-provider.js";
+
+// Same static/ dir the data-layer's static fallback reads from (see
+// src/data-layer/static-fallback.ts) — resolved relative to the compiled
+// file's own location so it works both from dist/ and from the Docker
+// runtime image, which COPYs static/ alongside dist/ (see Dockerfile).
+const STATIC_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "static");
+const HOMEPAGE_HTML = readFileSync(join(STATIC_DIR, "homepage.html"), "utf8");
 
 export interface StartHttpServerOptions {
   port: number;
@@ -101,6 +111,13 @@ export function startHttpServer(options: StartHttpServerOptions): void {
 
   app.get("/health", (_req, res) => {
     res.json({ status: "ok" });
+  });
+
+  // Anyone who finds the hosted URL and visits it in a browser (rather than
+  // already knowing to add it as an MCP connector) previously got Express's
+  // raw "Cannot GET /" — this explains what the service is instead (#34).
+  app.get("/", (_req, res) => {
+    res.type("html").send(HOMEPAGE_HTML);
   });
 
   const requireAuth = requireBearerAuth({
