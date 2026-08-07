@@ -230,6 +230,120 @@ test("resolves a tile-pumped fluid (no resource prototype) via the highest-pumpi
   assert.equal(water.outputPerCycle, 5);
 });
 
+test("prefers tile-pumping over a recipe that produces the same fluid as a byproduct (#46)", async () => {
+  const dataRaw: DataRaw = {
+    ...DATA_RAW,
+    recipe: {
+      ...DATA_RAW.recipe,
+      "water-user": {
+        categories: ["crafting"],
+        ingredients: [{ type: "fluid", name: "water", amount: 10 }],
+        results: [{ type: "item", name: "water-user", amount: 1 }],
+        energy_required: 1,
+      },
+      // Mirrors empty-water-barrel: water is only an incidental byproduct here.
+      "empty-water-barrel-equivalent": {
+        categories: ["crafting-with-fluid"],
+        ingredients: [{ type: "item", name: "filled-barrel", amount: 1 }],
+        results: [
+          { type: "fluid", name: "water", amount: 100 },
+          { type: "item", name: "empty-barrel", amount: 1 },
+        ],
+        main_product: "empty-barrel",
+        energy_required: 1,
+      },
+    },
+  };
+  const result = await calculateProductionChain({ recipeName: "water-user", targetRatePerSecond: 1 }, deps(dataRaw));
+  const water = byKey(result.nodes, "fluid:water");
+  assert.equal(water.kind, "pumping");
+  // The recipe producer is still surfaced as a forceable alternate, not dropped entirely.
+  assert.deepEqual(water.alternateRecipes, ["empty-water-barrel-equivalent"]);
+});
+
+test("prefers tile-pumping even over a genuine single-result recipe for the same fluid (#46)", async () => {
+  const dataRaw: DataRaw = {
+    ...DATA_RAW,
+    recipe: {
+      ...DATA_RAW.recipe,
+      "water-user": {
+        categories: ["crafting"],
+        ingredients: [{ type: "fluid", name: "water", amount: 10 }],
+        results: [{ type: "item", name: "water-user", amount: 1 }],
+        energy_required: 1,
+      },
+      // Mirrors ice-melting: water is the recipe's only, genuine result — not
+      // an incidental byproduct — but the free tile source should still win.
+      "ice-melting-equivalent": {
+        categories: ["crafting"],
+        ingredients: [{ type: "item", name: "ice", amount: 1 }],
+        results: [{ type: "fluid", name: "water", amount: 10 }],
+        energy_required: 1,
+      },
+    },
+  };
+  const result = await calculateProductionChain({ recipeName: "water-user", targetRatePerSecond: 1 }, deps(dataRaw));
+  const water = byKey(result.nodes, "fluid:water");
+  assert.equal(water.kind, "pumping");
+  assert.deepEqual(water.alternateRecipes, ["ice-melting-equivalent"]);
+});
+
+test("still resolves via recipe when a fluid has a producing recipe but no tile source exists (#46 non-goal)", async () => {
+  const dataRaw: DataRaw = {
+    ...DATA_RAW,
+    recipe: {
+      ...DATA_RAW.recipe,
+      "goo-fluid-user": {
+        categories: ["crafting"],
+        ingredients: [{ type: "fluid", name: "goo-fluid", amount: 1 }],
+        results: [{ type: "item", name: "goo-fluid-user", amount: 1 }],
+        energy_required: 1,
+      },
+      "goo-fluid-recipe": {
+        categories: ["crafting"],
+        ingredients: [{ type: "item", name: "plate", amount: 1 }],
+        results: [{ type: "fluid", name: "goo-fluid", amount: 1 }],
+        energy_required: 1,
+      },
+    },
+  };
+  const result = await calculateProductionChain({ recipeName: "goo-fluid-user", targetRatePerSecond: 1 }, deps(dataRaw));
+  const goo = byKey(result.nodes, "fluid:goo-fluid");
+  assert.equal(goo.kind, "recipe");
+  assert.equal(goo.recipeName, "goo-fluid-recipe");
+});
+
+test("planetName given, tile-pump beats an on-planet recipe byproduct too", async () => {
+  const dataRaw: DataRaw = {
+    ...DATA_RAW,
+    recipe: {
+      ...DATA_RAW.recipe,
+      "water-user": {
+        categories: ["crafting"],
+        ingredients: [{ type: "fluid", name: "water", amount: 10 }],
+        results: [{ type: "item", name: "water-user", amount: 1 }],
+        energy_required: 1,
+      },
+      "empty-water-barrel-equivalent": {
+        categories: ["crafting-with-fluid"],
+        ingredients: [{ type: "item", name: "filled-barrel", amount: 1 }],
+        results: [
+          { type: "fluid", name: "water", amount: 100 },
+          { type: "item", name: "empty-barrel", amount: 1 },
+        ],
+        main_product: "empty-barrel",
+        energy_required: 1,
+      },
+    },
+  };
+  const result = await calculateProductionChain(
+    { recipeName: "water-user", targetRatePerSecond: 1, planetName: "ore-planet" },
+    deps(dataRaw),
+  );
+  const water = byKey(result.nodes, "fluid:water");
+  assert.equal(water.kind, "pumping");
+});
+
 test("respects an explicit recipeSelections override even when a mining/pumping option would otherwise win by default", async () => {
   const dataRaw: DataRaw = {
     ...DATA_RAW,

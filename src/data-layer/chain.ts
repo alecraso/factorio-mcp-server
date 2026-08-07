@@ -253,17 +253,25 @@ interface ResolveResult {
 /**
  * Resolves how a single ingredient (`type`:`name`) is produced. Priority:
  * an explicit recipeSelections override (matched against recipes first,
- * then spoilage sources) > mining (when the name is a `resource` prototype
- * — preferred over any recipe alternate, since raw resources sometimes also
- * have a recipe "producer" that's really just barrel-filling/emptying
- * logistics, e.g. crude-oil can come from a pumpjack *or* from emptying a
- * crude-oil-barrel, and the barrel recipes for filling/emptying are
- * mutually circular) > a producing recipe (see scoreProducerRecipe for how
- * alternates are ranked) > spoilage (an item Y where Y.spoil_result equals
- * this one, e.g. iron-bacteria -> iron-ore — a fixed-delay, 1:1 conversion
- * with no machine behind it, so it's only the default producer when no
- * recipe or resource claims the ingredient first) > a fluid pump reading a
- * tile's `fluid` field > unresolved if none apply. Recipe and spoilage
+ * then spoilage sources) > mining (when the name is a `resource` prototype)
+ * > tile-pumping (when `type` is "fluid" and a tile autoplacing the fluid
+ * exists) > a producing recipe (see scoreProducerRecipe for how alternates
+ * are ranked) > spoilage (an item Y where Y.spoil_result equals this one,
+ * e.g. iron-bacteria -> iron-ore) > unresolved if none apply.
+ *
+ * Mining and tile-pumping both outrank any recipe producer for the same
+ * reason: a free/raw physical source shouldn't lose to a recipe that only
+ * incidentally produces the same thing — raw resources sometimes have a
+ * recipe "producer" that's really just barrel-filling/emptying logistics
+ * (crude-oil can come from a pumpjack *or* from emptying a crude-oil-barrel,
+ * and the barrel recipes for filling/emptying are mutually circular), and
+ * water/heavy-oil have the exact fluid equivalent (empty-water-barrel,
+ * empty-heavy-oil-barrel) plus single-result "genuine" manufacturing
+ * recipes (ice-melting, simple-coal-liquefaction) that exist specifically
+ * as a fallback for when the free tile source isn't available — pumping
+ * should still win over those when the tile source *is* available (#46).
+ * Spoilage sits below recipes: it's only the default producer when no
+ * recipe or resource/tile claims the ingredient first. Recipe and spoilage
  * candidates are always merged into `alternateRecipes` together (whichever
  * producer kind is actually chosen), so either can be forced via
  * recipeSelections the same way.
@@ -343,19 +351,22 @@ function resolveProducer(
     };
   }
 
-  if (producerRecipes.length > 0) {
-    const chosenName = pickBestProducerRecipe(dataRaw, producerRecipes, name);
-    return { producer: buildRecipeProducer(dataRaw, chosenName, type, name, allProducerCandidates) };
-  }
-
-  if (spoilageProducers.length > 0) {
-    return { producer: buildSpoilageProducer(dataRaw, spoilageProducers[0], allProducerCandidates) };
-  }
-
+  // Tile-pumping beats any recipe producer for the same reason mining does
+  // above: a free/raw source shouldn't lose to a recipe that only
+  // incidentally produces it. Concretely, water/heavy-oil each have a
+  // barrel-emptying recipe (empty-water-barrel, empty-heavy-oil-barrel) —
+  // the exact fluid equivalent of the crude-oil-barrel case mining's own
+  // docstring calls out — plus single-result "genuine" recipes (ice-melting
+  // for water, simple-coal-liquefaction for heavy-oil) that exist
+  // specifically as a manufactured fallback for when the free tile source
+  // isn't available; pumping should still win over those too when the tile
+  // source *is* available (#46).
+  let pumpTiles: string[] = [];
+  let planetPumpable = true;
   if (type === "fluid") {
-    const tiles = getTileFluidIndex(dataRaw).get(name) ?? [];
-    const planetPumpable = !planetContext || planetContext.pumpableFluids.has(name);
-    if (tiles.length > 0 && planetPumpable) {
+    pumpTiles = getTileFluidIndex(dataRaw).get(name) ?? [];
+    planetPumpable = !planetContext || planetContext.pumpableFluids.has(name);
+    if (pumpTiles.length > 0 && planetPumpable) {
       const pumps = getPumpingCandidates(dataRaw);
       let best: { type: string; name: string; prototype: FluidPumpPrototypeShape } | null = null;
       for (const ref of pumps) {
@@ -366,12 +377,16 @@ function resolveProducer(
         }
       }
       if (!best) {
-        throw new Error(`No fluid pump prototype found to draw "${name}" from tiles [${tiles.join(", ")}].`);
+        throw new Error(`No fluid pump prototype found to draw "${name}" from tiles [${pumpTiles.join(", ")}].`);
       }
       const pumpingSpeed = best.prototype.pumping_speed ?? 1;
       return {
         producer: {
           kind: "pumping",
+          // Was never reachable before recipes/spoilage could still win over
+          // pumping (#46) — now that pumping can beat them, their candidates
+          // still need to surface here so recipeSelections can force one.
+          alternateRecipes: allProducerCandidates.length > 0 ? allProducerCandidates : undefined,
           machine: { type: best.type, name: best.name, displayName: null, speed: pumpingSpeed },
           cycleTimeSeconds: 1,
           outputPerCycle: pumpingSpeed,
@@ -379,18 +394,28 @@ function resolveProducer(
         },
       };
     }
-    if (tiles.length > 0 && planetContext) {
-      return {
-        producer: null,
-        unresolvedReason: `"${name}" is pumpable from tiles [${tiles.join(", ")}], but those don't autoplace on ${planetContext.planetName} — needs an import or an alternate producer.`,
-      };
-    }
+  }
+
+  if (producerRecipes.length > 0) {
+    const chosenName = pickBestProducerRecipe(dataRaw, producerRecipes, name);
+    return { producer: buildRecipeProducer(dataRaw, chosenName, type, name, allProducerCandidates) };
+  }
+
+  if (spoilageProducers.length > 0) {
+    return { producer: buildSpoilageProducer(dataRaw, spoilageProducers[0], allProducerCandidates) };
   }
 
   if (planetContext && resourceNames.length > 0 && planetResourceNames.length === 0) {
     return {
       producer: null,
       unresolvedReason: `"${name}" is minable via [${resourceNames.join(", ")}], but none of those autoplace on ${planetContext.planetName} — needs an import or an alternate producer.`,
+    };
+  }
+
+  if (planetContext && pumpTiles.length > 0 && !planetPumpable) {
+    return {
+      producer: null,
+      unresolvedReason: `"${name}" is pumpable from tiles [${pumpTiles.join(", ")}], but those don't autoplace on ${planetContext.planetName} — needs an import or an alternate producer.`,
     };
   }
 
