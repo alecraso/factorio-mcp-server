@@ -119,6 +119,8 @@ export function startHttpServer(options: StartHttpServerOptions): void {
   // Served as plain text, not HTML, per the convention (#33).
   app.get("/llms.txt", (_req, res) => {
     res.type("text/plain").send(LLMS_TXT);
+  });
+
   // Anyone who finds the hosted URL and visits it in a browser (rather than
   // already knowing to add it as an MCP connector) previously got Express's
   // raw "Cannot GET /" — this explains what the service is instead (#34).
