@@ -127,17 +127,39 @@ export async function getLocaleData(): Promise<LocaleData | null> {
   return cachedLocale;
 }
 
+/**
+ * When `fields` is given, scopes the returned prototype down to just those
+ * top-level keys — some prototypes (a `procession` with a large `timeline`,
+ * `LuaSurface`-scale entities) run tens of KB when most of that is a single
+ * field the caller doesn't need. `availableFields` always lists every
+ * top-level key on the full object, fields param or not, so a scoped
+ * response still tells the caller what else they could ask for next.
+ */
+function scopePrototypeFields(prototype: Record<string, unknown>, fields: string[] | undefined): Record<string, unknown> {
+  if (!fields || fields.length === 0) return prototype;
+  const scoped: Record<string, unknown> = {};
+  for (const field of fields) {
+    if (field in prototype) scoped[field] = prototype[field];
+  }
+  return scoped;
+}
+
 export async function lookupPrototype(
   type: string,
   name: string,
-): Promise<{ source: DataRawResult["source"]; prototype: unknown }> {
+  options: { fields?: string[] } = {},
+): Promise<{ source: DataRawResult["source"]; prototype: unknown; availableFields?: string[] }> {
   const { dataRaw, source } = await getDataRaw();
   const bucket = dataRaw[type];
   const prototype = bucket?.[name];
   if (!prototype) {
     throw new Error(`No prototype found for type "${type}", name "${name}".`);
   }
-  return { source, prototype };
+  if (!options.fields || options.fields.length === 0) {
+    return { source, prototype };
+  }
+  const full = prototype as Record<string, unknown>;
+  return { source, prototype: scopePrototypeFields(full, options.fields), availableFields: Object.keys(full) };
 }
 
 export async function lookupRecipe(name: string): Promise<{ source: DataRawResult["source"]; recipe: unknown }> {

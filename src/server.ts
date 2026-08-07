@@ -112,16 +112,20 @@ export function createMcpServer(): McpServer {
         '(e.g. type "beacon", name "beacon"), tagged with which Factorio version/mods it reflects. ' +
         "Use search_prototype first if you don't know the type. Item prototypes that spoil (e.g. " +
         "Gleba's iron-bacteria) carry spoil_ticks/spoil_result fields directly in the raw data — see " +
-        "list_spoilage_chains to discover them without knowing a name first.",
+        "list_spoilage_chains to discover them without knowing a name first. Some prototypes (a " +
+        "procession's timeline, a large entity) run tens of KB — pass fields to get back just the " +
+        "named top-level keys instead of the whole object; the response's availableFields then lists " +
+        "every key that actually exists so you know what else you could ask for.",
       inputSchema: {
         type: z.string().describe('Prototype type, e.g. "item", "recipe", "module", "technology"'),
         name: z.string().describe("Prototype internal name"),
+        fields: z.array(z.string()).optional().describe('Only return these top-level keys, e.g. ["timeline"]. Omit for the full object.'),
       },
     },
-    async ({ type, name }) => {
-      const { source, prototype } = await lookupPrototype(type, name);
+    async ({ type, name, fields }) => {
+      const result = await lookupPrototype(type, name, { fields });
       return {
-        content: [{ type: "text", text: JSON.stringify({ source, prototype }, null, 2) }],
+        content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
       };
     },
   );
@@ -189,13 +193,19 @@ export function createMcpServer(): McpServer {
         "are returned, tagged with which doc/section each came from, disambiguating context where a " +
         "bare name alone isn't enough (owning class for a method, full dotted path for a nested " +
         "define), and the Factorio version those docs reflect. Exact-name lookup only — not fuzzy/" +
-        "substring search across the whole API surface.",
+        "substring search across the whole API surface. A class match can run large (LuaSurface's " +
+        'full docs are ~90 methods\' worth) — pass section: "attributes" or "methods" to get back just ' +
+        "one; only applies to class matches, everything else is unaffected.",
       inputSchema: {
         name: z.string().describe('API name, e.g. "LuaEntity", "RecipePrototype", "ItemIDAndCount"'),
+        section: z
+          .enum(["attributes", "methods", "all"])
+          .optional()
+          .describe('For a class match, return just this part. Defaults to "all" (the full class doc).'),
       },
     },
-    async ({ name }) => {
-      const result = await lookupApi(name);
+    async ({ name, section }) => {
+      const result = await lookupApi(name, { section });
       return {
         content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
       };

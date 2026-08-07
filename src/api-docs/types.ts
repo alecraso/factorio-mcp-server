@@ -10,6 +10,9 @@ export interface RuntimeApiClassMethod {
 export interface RuntimeApiClass {
   name: string;
   methods?: RuntimeApiClassMethod[];
+  /** Untyped here (this module never reads into an individual attribute) — only its presence/absence matters for section-scoping (see scopeClassEntry in index.ts). */
+  attributes?: unknown[];
+  operators?: unknown[];
 }
 
 /** A `defines.*` group, e.g. `defines.riding` — nests via `subkeys` (e.g. `defines.riding.direction`), not a `defines` field of its own. */
