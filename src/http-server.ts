@@ -15,6 +15,7 @@ import { PublicAutoApproveOAuthProvider } from "./oauth-provider.js";
 // file's own location so it works both from dist/ and from the Docker
 // runtime image, which COPYs static/ alongside dist/ (see Dockerfile).
 const STATIC_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "static");
+const LLMS_TXT = readFileSync(join(STATIC_DIR, "llms.txt"), "utf8");
 const HOMEPAGE_HTML = readFileSync(join(STATIC_DIR, "homepage.html"), "utf8");
 
 export interface StartHttpServerOptions {
@@ -111,6 +112,13 @@ export function startHttpServer(options: StartHttpServerOptions): void {
 
   app.get("/health", (_req, res) => {
     res.json({ status: "ok" });
+  });
+
+  // llms.txt convention (llmstxt.org) — a plaintext entry point curating
+  // the most relevant content for an LLM/agent, analogous to robots.txt.
+  // Served as plain text, not HTML, per the convention (#33).
+  app.get("/llms.txt", (_req, res) => {
+    res.type("text/plain").send(LLMS_TXT);
   });
 
   // Anyone who finds the hosted URL and visits it in a browser (rather than
