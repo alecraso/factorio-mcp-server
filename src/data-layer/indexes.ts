@@ -151,6 +151,31 @@ export function buildIngredientProducerIndex(dataRaw: DataRaw): Map<string, stri
 }
 
 /**
+ * "type:name" (of a recipe result) -> every recycling-category recipe name
+ * that produces it — the exact inverse of buildIngredientProducerIndex's
+ * exclusion, kept as a separate index rather than a flag on the main one so
+ * chain.ts can deliberately treat recycling as a last-resort producer only
+ * (see calculate_production_chain's allowRecycling option, #47) rather than
+ * folding it into the normal candidate pool and reopening the cyclic
+ * complexity the exclusion above exists to sidestep.
+ */
+export function buildRecyclingProducerIndex(dataRaw: DataRaw): Map<string, string[]> {
+  const index = new Map<string, string[]>();
+  for (const [recipeName, recipe] of Object.entries(dataRaw.recipe ?? {})) {
+    const { categories, results } = recipe as RecipePrototypeShape;
+    if (!categories?.includes("recycling")) continue;
+    if (!Array.isArray(results)) continue;
+    for (const result of results) {
+      const key = `${result.type}:${result.name}`;
+      const list = index.get(key) ?? [];
+      list.push(recipeName);
+      index.set(key, list);
+    }
+  }
+  return index;
+}
+
+/**
  * "type:name" (of an ingredient) -> every recipe name that consumes it.
  * Mirror of buildIngredientProducerIndex, with the same recycling exclusion
  * — a recycling recipe "consumes" the very item it recycles, which isn't a
@@ -226,6 +251,7 @@ const resourceCategoryIndexCache = new WeakMap<DataRaw, Map<string, CraftingMach
 const tileFluidIndexCache = new WeakMap<DataRaw, Map<string, string[]>>();
 const pumpingCandidatesCache = new WeakMap<DataRaw, CraftingMachineRef[]>();
 const ingredientProducerIndexCache = new WeakMap<DataRaw, Map<string, string[]>>();
+const recyclingProducerIndexCache = new WeakMap<DataRaw, Map<string, string[]>>();
 const spoilageProducerIndexCache = new WeakMap<DataRaw, Map<string, string[]>>();
 const resourceProducerIndexCache = new WeakMap<DataRaw, Map<string, string[]>>();
 const ingredientConsumerIndexCache = new WeakMap<DataRaw, Map<string, string[]>>();
@@ -281,6 +307,15 @@ export function getIngredientProducerIndex(dataRaw: DataRaw): Map<string, string
   if (!index) {
     index = buildIngredientProducerIndex(dataRaw);
     ingredientProducerIndexCache.set(dataRaw, index);
+  }
+  return index;
+}
+
+export function getRecyclingProducerIndex(dataRaw: DataRaw): Map<string, string[]> {
+  let index = recyclingProducerIndexCache.get(dataRaw);
+  if (!index) {
+    index = buildRecyclingProducerIndex(dataRaw);
+    recyclingProducerIndexCache.set(dataRaw, index);
   }
   return index;
 }

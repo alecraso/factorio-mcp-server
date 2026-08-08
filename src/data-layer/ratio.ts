@@ -16,10 +16,18 @@ import type {
  * — the portion of a result's amount Factorio exempts from productivity (common
  * on secondary/byproduct results, e.g. a recipe's incidental fluid output).
  * Only the non-exempt portion gets multiplied; the exempt portion passes through.
+ *
+ * Then scales by `shared_probability`'s width when present (e.g. recycling
+ * recipes like scrap-recycling, where a single shared roll picks at most one
+ * of several results) — a final scalar multiply, so it composes independently
+ * of the productivity math above regardless of which fields a given result
+ * actually sets (no real recipe currently sets both).
  */
 export function productivityAdjustedAmount(result: RecipeIngredientOrProduct, productivityBonus: number): number {
   const exempt = result.ignored_by_productivity ?? 0;
-  return (result.amount - exempt) * (1 + productivityBonus) + exempt;
+  const adjusted = (result.amount - exempt) * (1 + productivityBonus) + exempt;
+  const probabilityWeight = result.shared_probability ? result.shared_probability.max - result.shared_probability.min : 1;
+  return adjusted * probabilityWeight;
 }
 
 export interface CalculateRatioOptions {

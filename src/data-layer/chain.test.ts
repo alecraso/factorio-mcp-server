@@ -98,6 +98,66 @@ const DATA_RAW: DataRaw = {
       results: [{ type: "item", name: "loop-b", amount: 1 }],
       energy_required: 1,
     },
+    // For allowRecycling tests, mirroring real scrap-recycling: gizmo has
+    // NO normal recipe producer, only this recycling one — a genuine
+    // Fulgora-scrap-economy shape. screw is included as a second possible
+    // result specifically to test the non-goal (screw already has its own
+    // real recipe producer above, so recycling must never be preferred for
+    // it even with allowRecycling on).
+    "gizmo-user": {
+      categories: ["crafting"],
+      ingredients: [{ type: "item", name: "gizmo", amount: 1 }],
+      results: [{ type: "item", name: "gizmo-user", amount: 1 }],
+      energy_required: 1,
+    },
+    "scrap-recycling": {
+      categories: ["recycling"],
+      ingredients: [{ type: "item", name: "scrap", amount: 1 }],
+      results: [
+        { type: "item", name: "gizmo", amount: 1, shared_probability: { min: 0, max: 0.25 } },
+        { type: "item", name: "screw", amount: 1, shared_probability: { min: 0.25, max: 0.5 } },
+      ],
+      energy_required: 0.2,
+    },
+    // For the self-referencing-recycling-recipe filter tests: mirrors
+    // Factorio's real auto-generated per-item "X-recycling" recipe shape
+    // (ingredient X -> a reduced-probability chance of result X, e.g. the
+    // real holmium-ore-recycling) — structurally useless as X's own
+    // producer, must never be picked even though it'd otherwise score as a
+    // clean single-result match.
+    "sprocket-user": {
+      categories: ["crafting"],
+      ingredients: [{ type: "item", name: "sprocket", amount: 1 }],
+      results: [{ type: "item", name: "sprocket-user", amount: 1 }],
+      energy_required: 1,
+    },
+    "sprocket-recycling": {
+      categories: ["recycling"],
+      ingredients: [{ type: "item", name: "sprocket", amount: 1 }],
+      results: [{ type: "item", name: "sprocket", amount: 1, shared_probability: { min: 0, max: 0.25 } }],
+      energy_required: 0.03125,
+    },
+    // The only genuine (non-self-referencing) producer for sprocket.
+    "junk-recycling": {
+      categories: ["recycling"],
+      ingredients: [{ type: "item", name: "junk", amount: 1 }],
+      results: [{ type: "item", name: "sprocket", amount: 1, shared_probability: { min: 0, max: 0.5 } }],
+      energy_required: 0.2,
+    },
+    // cog has ONLY a self-referencing recycling recipe — no genuine
+    // producer at all, even with allowRecycling on.
+    "cog-user": {
+      categories: ["crafting"],
+      ingredients: [{ type: "item", name: "cog", amount: 1 }],
+      results: [{ type: "item", name: "cog-user", amount: 1 }],
+      energy_required: 1,
+    },
+    "cog-recycling": {
+      categories: ["recycling"],
+      ingredients: [{ type: "item", name: "cog", amount: 1 }],
+      results: [{ type: "item", name: "cog", amount: 1, shared_probability: { min: 0, max: 0.25 } }],
+      energy_required: 0.03125,
+    },
   },
   "assembling-machine": {
     "assembler-1": { crafting_speed: 1, crafting_categories: ["crafting"], module_slots: 0, allowed_effects: [] },
@@ -105,12 +165,19 @@ const DATA_RAW: DataRaw = {
   furnace: {
     "furnace-1": { crafting_speed: 1, crafting_categories: ["smelting"], module_slots: 0, allowed_effects: [] },
   },
+  recycler: {
+    "recycler-1": { crafting_speed: 1, crafting_categories: ["recycling"], module_slots: 0, allowed_effects: [] },
+  },
   resource: {
     // Resource prototype deliberately named differently than its output,
     // mirroring the real fluorine-vent -> "fluorine" mismatch.
     "ore-patch": {
       category: "basic-solid",
       minable: { mining_time: 2, result: "ore" },
+    },
+    "scrap-patch": {
+      category: "basic-solid",
+      minable: { mining_time: 1, result: "scrap" },
     },
   },
   "mining-drill": {
@@ -578,4 +645,80 @@ test("planetName given, recipeSelections still wins outright over planet filteri
   const ore = byKey(result.nodes, "item:ore");
   assert.equal(ore.kind, "recipe");
   assert.equal(ore.recipeName, "ore-from-recipe");
+});
+
+test("allowRecycling omitted (default false): a recycling-only ingredient stays unresolved", async () => {
+  const result = await calculateProductionChain({ recipeName: "gizmo-user", targetRatePerSecond: 1 }, deps());
+  const gizmo = byKey(result.nodes, "item:gizmo");
+  assert.equal(gizmo.kind, "unresolved");
+});
+
+test("allowRecycling true: a recycling-only ingredient resolves via the recycling recipe, respecting shared_probability yield", async () => {
+  const result = await calculateProductionChain(
+    { recipeName: "gizmo-user", targetRatePerSecond: 1, allowRecycling: true },
+    deps(),
+  );
+  const gizmo = byKey(result.nodes, "item:gizmo");
+  assert.equal(gizmo.kind, "recipe");
+  assert.equal(gizmo.recipeName, "scrap-recycling");
+  // shared_probability { min: 0, max: 0.25 } -> 0.25 gizmo per craft, not 1.
+  assert.ok(Math.abs((gizmo.outputPerCycle ?? 0) - 0.25) < 1e-9);
+  // 1 gizmo/s at 0.25/craft needs 4 cycles/s -> cycleTime 0.2s (energy_required)/1 speed -> machinesNeededExact = 4 * 0.2 = 0.8.
+  assert.ok(Math.abs((gizmo.machinesNeededExact ?? 0) - 0.8) < 1e-9);
+  // Single recycling producer for gizmo -> no alternates to list.
+  assert.equal(gizmo.alternateRecipes, undefined);
+});
+
+test("allowRecycling true: recycling is never preferred over an ingredient's existing real recipe producer", async () => {
+  // screw is also one of scrap-recycling's possible results, but it already
+  // has a real producer (the "screw" recipe) — recycling must not win, and
+  // must not even be surfaced as an alternate (#47 non-goal).
+  const result = await calculateProductionChain(
+    { recipeName: "widget", targetRatePerSecond: 1, allowRecycling: true },
+    deps(),
+  );
+  const screw = byKey(result.nodes, "item:screw");
+  assert.equal(screw.kind, "recipe");
+  assert.equal(screw.recipeName, "screw");
+  assert.equal(screw.alternateRecipes, undefined);
+});
+
+test("recipeSelections forces a recycling recipe even with allowRecycling left false (default)", async () => {
+  const result = await calculateProductionChain(
+    { recipeName: "gizmo-user", targetRatePerSecond: 1, recipeSelections: { "item:gizmo": "scrap-recycling" } },
+    deps(),
+  );
+  const gizmo = byKey(result.nodes, "item:gizmo");
+  assert.equal(gizmo.kind, "recipe");
+  assert.equal(gizmo.recipeName, "scrap-recycling");
+});
+
+test("allowRecycling true: never picks a self-referencing recycling recipe when a genuine alternate exists", async () => {
+  const result = await calculateProductionChain(
+    { recipeName: "sprocket-user", targetRatePerSecond: 1, allowRecycling: true },
+    deps(),
+  );
+  const sprocket = byKey(result.nodes, "item:sprocket");
+  assert.equal(sprocket.kind, "recipe");
+  assert.equal(sprocket.recipeName, "junk-recycling");
+  assert.equal(sprocket.alternateRecipes, undefined); // sprocket-recycling filtered out entirely, not just deprioritized
+});
+
+test("allowRecycling true: stays unresolved when the only recycling candidate is self-referencing", async () => {
+  const result = await calculateProductionChain(
+    { recipeName: "cog-user", targetRatePerSecond: 1, allowRecycling: true },
+    deps(),
+  );
+  const cog = byKey(result.nodes, "item:cog");
+  assert.equal(cog.kind, "unresolved");
+});
+
+test("recipeSelections can still force a self-referencing recycling recipe explicitly (override always trusted)", async () => {
+  const result = await calculateProductionChain(
+    { recipeName: "cog-user", targetRatePerSecond: 1, recipeSelections: { "item:cog": "cog-recycling" } },
+    deps(),
+  );
+  const cog = byKey(result.nodes, "item:cog");
+  assert.equal(cog.kind, "recipe");
+  assert.equal(cog.recipeName, "cog-recycling");
 });
