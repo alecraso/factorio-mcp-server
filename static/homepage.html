@@ -7,47 +7,51 @@
 <meta name="description" content="An MCP server that gives an LLM assistant accurate, current Factorio data: recipes, prototypes, API docs, production-ratio math, blueprint import, and mod listings." />
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-<link href="https://fonts.googleapis.com/css2?family=Titillium+Web:wght@400;600;700;900&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+<link href="https://fonts.googleapis.com/css2?family=Titillium+Web:wght@400;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
 <style>
   :root {
     color-scheme: dark;
-    --accent: oklch(0.72 0.18 55);
-    --accent-light: oklch(0.85 0.13 65);
-    --accent-dim: oklch(0.45 0.12 55);
-    --bg: oklch(0.15 0.003 60);
-    --bg-hero: oklch(0.17 0.004 60);
-    --bg-panel: oklch(0.21 0.003 60);
-    --bg-panel-head: oklch(0.08 0.002 60);
-    --bg-panel-body: oklch(0.18 0.003 60);
-    --bg-card: oklch(0.2 0.003 60);
-    --bg-inset: oklch(0.09 0.002 60);
-    --bg-well: oklch(0.13 0.003 60);
-    --border: oklch(0.04 0.002 60);
-    --fg: oklch(0.9 0.003 60);
-    --fg-strong: oklch(0.86 0.003 60);
-    --fg-muted: oklch(0.68 0.004 60);
-    --fg-mute-2: oklch(0.58 0.004 60);
-    --fg-faint: oklch(0.5 0.004 60);
-    --fg-faint-2: oklch(0.42 0.004 60);
+    /* base palette pulled from factorio.com (warm near-black bg) and wiki.factorio.com (parchment headings, cyan links) */
+    --void: oklch(0.1 0.02 55);
+    --ink: oklch(0.15 0.018 55);
+    --panel: oklch(0.2 0.02 55);
+    --panel-2: oklch(0.17 0.018 52);
+    --border: oklch(0.06 0.012 50);
+    --copper: oklch(0.72 0.16 55);
+    --copper-light: oklch(0.85 0.12 65);
+    --copper-dim: oklch(0.45 0.12 52);
+    --parchment: oklch(0.92 0.045 80);
+    --sky: oklch(0.8 0.09 220);
+    --fg: oklch(0.9 0.006 60);
+    --fg-muted: oklch(0.78 0.012 55);
+    --fg-mute-2: oklch(0.7 0.012 55);
+    --fg-faint: oklch(0.62 0.012 55);
+    --fg-faint-2: oklch(0.55 0.012 55);
+    /* flat, high-contrast button colors matching the game's own main-menu buttons */
+    --go: oklch(0.64 0.15 145);
+    --go-dim: oklch(0.4 0.1 145);
+    --khaki: oklch(0.78 0.025 85);
+    --khaki-dim: oklch(0.58 0.025 85);
+    --btn-ink: oklch(0.16 0.01 60);
   }
   * { box-sizing: border-box; }
-  ::selection { background: var(--accent); color: oklch(0.1 0.005 60); }
+  ::selection { background: var(--copper); color: oklch(0.1 0.005 60); }
   body {
     margin: 0;
     font-family: "Titillium Web", sans-serif;
-    background: var(--bg);
+    background: var(--ink);
     color: var(--fg);
-    min-height: 100vh;
     font-size: 16px;
   }
-  a { color: var(--accent-light); text-decoration: none; }
-  a:hover { color: var(--accent); text-decoration: underline; }
-  code, pre {
-    font-family: "IBM Plex Mono", ui-monospace, monospace;
+  a { color: var(--sky); text-decoration: none; }
+  a:hover { color: var(--copper-light); text-decoration: underline; }
+  code, pre { font-family: "IBM Plex Mono", ui-monospace, monospace; }
+  @media (prefers-reduced-motion: reduce) {
+    * { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; }
   }
 
   .topbar {
-    background: var(--bg-panel-head);
+    background: var(--void);
     border-bottom: 2px solid var(--border);
     padding: 0.4rem 1.5rem;
     display: flex;
@@ -59,242 +63,320 @@
     letter-spacing: 0.03em;
   }
 
-  .hero {
+  /* ---------- Main-menu scene ---------- */
+  .menu-scene {
     position: relative;
+    min-height: 92vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
     overflow: hidden;
-    padding: 3.5rem 1.5rem 2.5rem;
-    background: var(--bg-hero);
+    padding: 3rem 1.25rem 4rem;
     border-bottom: 3px solid var(--border);
   }
-  .hero::before {
-    content: "";
-    position: absolute;
-    top: 0; left: 0; right: 0;
-    height: 8px;
-    background: repeating-linear-gradient(-45deg, var(--accent), var(--accent) 16px, var(--bg-panel-head) 16px, var(--bg-panel-head) 32px);
+  .terrain-color {
+    position: absolute; inset: 0;
+    background:
+      radial-gradient(ellipse 55% 40% at 80% 12%, oklch(0.7 0.055 90 / .95) 0%, transparent 62%),
+      radial-gradient(ellipse 50% 42% at 6% 22%, oklch(0.5 0.06 125 / .6) 0%, transparent 65%),
+      radial-gradient(ellipse 48% 38% at 92% 82%, oklch(0.55 0.02 90 / .65) 0%, transparent 62%),
+      radial-gradient(ellipse 55% 42% at 12% 88%, oklch(0.46 0.07 55 / .7) 0%, transparent 62%),
+      radial-gradient(ellipse 40% 32% at 55% 92%, oklch(0.48 0.06 120 / .5) 0%, transparent 60%),
+      linear-gradient(160deg, oklch(0.64 0.05 82) 0%, oklch(0.55 0.06 72) 45%, oklch(0.47 0.06 62) 100%);
   }
-  .hero-inner { max-width: 54rem; margin: 0 auto; position: relative; text-align: center; }
-  .hero h1 {
-    font-weight: 900;
-    font-size: clamp(2rem, 4.6vw, 3rem);
-    line-height: 1.05;
-    letter-spacing: 0.005em;
-    margin: 0 0 1rem;
+  .terrain-grid {
+    position: absolute; inset: 0;
+    background-image:
+      linear-gradient(oklch(0.2 0.02 50 / .07) 1px, transparent 1px),
+      linear-gradient(90deg, oklch(0.2 0.02 50 / .07) 1px, transparent 1px);
+    background-size: 48px 48px;
+    mask-image: radial-gradient(ellipse 80% 70% at 50% 35%, black 0%, transparent 75%);
+  }
+  .terrain-vignette {
+    position: absolute; inset: 0;
+    background: radial-gradient(ellipse 40% 90% at 50% 46%, oklch(0.05 0.01 40 / .9) 0%, oklch(0.05 0.01 40 / .62) 45%, transparent 76%);
+  }
+  .scene-inner { position: relative; z-index: 1; display: flex; flex-direction: column; align-items: center; width: 100%; }
+
+  .logo { text-align: center; margin-bottom: 1.5rem; }
+  .logo-main {
+    display: block;
+    font-weight: 700;
+    font-size: clamp(2.6rem, 8vw, 4.6rem);
+    line-height: 1;
+    letter-spacing: 0.01em;
     text-transform: uppercase;
-    text-shadow: 2px 2px 0 var(--border);
+    background: linear-gradient(180deg, var(--copper-light) 0%, var(--copper) 55%, var(--copper-dim) 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    text-shadow: 0 3px 0 oklch(0.04 0.01 40 / .9), 0 10px 24px oklch(0 0 0 / .55);
   }
-  .hero h1 span { color: var(--accent); }
-  .hero p {
-    font-size: 1.05rem;
+  .logo-badge {
+    display: inline-block;
+    margin-top: 0.85rem;
+    font-family: "IBM Plex Mono", monospace;
+    font-size: 0.72rem;
+    letter-spacing: 0.28em;
+    text-transform: uppercase;
+    color: var(--parchment);
+    background: oklch(0.08 0.015 45 / .75);
+    border: 1px solid var(--copper-dim);
+    padding: 0.35rem 0.9rem;
+  }
+  .tagline {
+    font-size: 1rem;
     line-height: 1.6;
     color: var(--fg-muted);
-    max-width: 38rem;
-    margin: 0 auto;
+    max-width: 34rem;
+    margin: 1.4rem auto 0;
+    text-align: center;
   }
 
-  .menu-wrap { max-width: 34rem; margin: 0 auto; padding: 3rem 1.5rem; }
   .menu {
-    background: var(--bg-panel);
+    position: relative;
+    margin-top: 2.5rem;
+    width: 100%;
+    max-width: 32rem;
+    background: oklch(0.15 0.012 50 / .97);
     border: 2px solid var(--border);
-    box-shadow: inset 1px 1px 0 oklch(0.35 0.005 60), inset -1px -1px 0 var(--border), 0 12px 28px oklch(0 0 0 / 0.4);
+    box-shadow: inset 1px 1px 0 oklch(0.4 0.03 55 / .5), inset -1px -1px 0 var(--border), 0 16px 40px oklch(0 0 0 / .6);
   }
+  .rivet {
+    position: absolute; width: 7px; height: 7px; border-radius: 50%;
+    background: radial-gradient(circle at 35% 35%, oklch(0.6 0.03 60), oklch(0.18 0.015 50));
+    box-shadow: 0 1px 1px oklch(0 0 0 / .7);
+  }
+  .rivet.tl { top: 7px; left: 7px; } .rivet.tr { top: 7px; right: 7px; }
+  .rivet.bl { bottom: 7px; left: 7px; } .rivet.br { bottom: 7px; right: 7px; }
   .menu-head {
-    background: var(--bg-panel-head);
+    background: var(--void);
     padding: 0.7rem 1.25rem;
     border-bottom: 2px solid var(--border);
     text-align: center;
     font-family: "IBM Plex Mono", monospace;
-    font-size: 0.78rem;
+    font-size: 0.75rem;
     letter-spacing: 0.1em;
     text-transform: uppercase;
-    color: var(--accent-light);
+    color: var(--copper-light);
     font-weight: 600;
   }
   .menu-body { padding: 1.5rem; }
-  .option { margin-bottom: 1.4rem; }
-  .option:last-child { margin-bottom: 0; }
-  .option-tab {
-    display: flex;
-    align-items: center;
-    gap: 0.6rem;
-    padding: 0.55rem 1rem;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.03em;
-    font-size: 0.95rem;
+
+  .menu-summary { display: flex; flex-direction: column; gap: 0.9rem; }
+  .menu-summary[hidden], .menu-detail[hidden] { display: none; }
+  .option-card {
+    display: block; width: 100%; text-align: left;
+    border: none; cursor: pointer; font-family: inherit;
+    padding: 0.85rem 1.1rem 0.95rem;
   }
-  .option-tab .arrow { font-size: 0.8em; }
-  .option-tab.primary {
-    background: var(--accent);
-    color: oklch(0.1 0.005 60);
-    box-shadow: inset 1px 1px 0 oklch(1 0 0 / 0.35), inset -1px -1px 0 oklch(0 0 0 / 0.25);
+  .option-card.primary {
+    background: var(--go); color: oklch(0.12 0.03 145);
+    box-shadow: inset 1px 1px 0 oklch(1 0 0 / .3), inset -1px -1px 0 oklch(0 0 0 / .2), 0 3px 0 var(--go-dim), 0 6px 12px oklch(0 0 0 / .4);
   }
-  .option-tab.secondary {
-    background: oklch(0.4 0.005 60);
-    color: oklch(0.1 0.005 60);
-    box-shadow: inset 1px 1px 0 oklch(1 0 0 / 0.2), inset -1px -1px 0 oklch(0 0 0 / 0.25);
+  .option-card.secondary {
+    background: var(--khaki); color: var(--btn-ink);
+    box-shadow: inset 1px 1px 0 oklch(1 0 0 / .3), inset -1px -1px 0 oklch(0 0 0 / .15), 0 3px 0 var(--khaki-dim), 0 6px 12px oklch(0 0 0 / .35);
   }
-  .option-body {
-    background: var(--bg-panel-body);
-    border: 1px solid var(--border);
-    border-top: none;
-    padding: 1rem 1.1rem;
-    display: flex;
-    flex-direction: column;
-    gap: 0.7rem;
+  .option-card:hover { filter: brightness(1.06); }
+  .option-card:active { transform: translateY(1px); }
+  .option-card-head {
+    display: flex; align-items: center; gap: 0.6rem;
+    font-weight: 700; text-transform: uppercase; letter-spacing: 0.03em; font-size: 0.94rem;
+    margin-bottom: 0.65rem;
   }
-  .option-body > p { margin: 0; color: var(--fg-muted); font-size: 0.9rem; line-height: 1.5; }
-  .option-body .hint { font-size: 0.75rem; color: var(--fg-mute-2); margin-bottom: 0.3rem; }
-  .option-body .note { margin: 0; font-size: 0.75rem; color: var(--fg-faint); }
-  .option-body code {
+  .option-card-head .arrow { font-size: 0.8em; }
+  .option-points { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 0.3rem; }
+  .option-points li { font-size: 0.85rem; line-height: 1.45; font-weight: 500; }
+  .option-points strong {
+    display: inline-block;
+    text-transform: uppercase; font-size: 0.68rem; letter-spacing: 0.06em;
+    opacity: 0.7; margin-right: 0.4em;
+  }
+
+  .menu-detail { display: flex; flex-direction: column; gap: 0.8rem; }
+  .back-btn {
+    align-self: flex-start;
+    background: none; border: none; cursor: pointer; padding: 0.2rem 0;
+    font-family: "IBM Plex Mono", monospace; font-size: 0.75rem; letter-spacing: 0.05em; text-transform: uppercase;
+    color: var(--fg-mute-2);
+  }
+  .back-btn:hover { color: var(--copper-light); }
+  .menu-detail .hint { font-size: 0.8rem; color: var(--fg-mute-2); margin-bottom: 0.3rem; }
+  .menu-detail .note { margin: 0; font-size: 0.85rem; color: var(--fg-muted); line-height: 1.5; }
+  .option-link {
+    display: flex; align-items: center; justify-content: space-between;
+    background: var(--panel-2); border: 1px solid var(--border);
+    padding: 0.8rem 1rem; font-weight: 600; color: var(--parchment);
+  }
+  .option-link:hover { border-color: var(--copper-dim); color: var(--copper-light); text-decoration: none; }
+
+  .snippet { position: relative; }
+  .snippet code, .snippet pre {
     display: block;
-    font-size: 0.78rem;
-    background: var(--bg-panel-head);
+    font-size: 0.76rem;
+    background: var(--void);
     border: 1px solid var(--border);
-    box-shadow: inset 1px 1px 3px oklch(0 0 0 / 0.6);
-    padding: 0.55rem 0.7rem;
-    color: var(--accent-light);
-    overflow-x: auto;
-  }
-  .option-body pre {
+    box-shadow: inset 1px 1px 3px oklch(0 0 0 / .6);
+    padding: 0.55rem 3.2rem 0.55rem 0.7rem;
     margin: 0;
-    font-size: 0.74rem;
-    background: var(--bg-panel-head);
-    border: 1px solid var(--border);
-    box-shadow: inset 1px 1px 3px oklch(0 0 0 / 0.6);
-    padding: 0.65rem;
-    color: var(--accent-light);
+    color: var(--copper-light);
     overflow-x: auto;
     line-height: 1.55;
   }
+  .copy-btn {
+    position: absolute;
+    top: 0.35rem; right: 0.35rem;
+    font-family: "IBM Plex Mono", monospace;
+    font-size: 0.65rem;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--fg-mute-2);
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    padding: 0.3rem 0.5rem;
+    cursor: pointer;
+  }
+  .copy-btn:hover { color: var(--copper-light); border-color: var(--copper-dim); }
+  .copy-btn:active { transform: translateY(1px); }
+
   .menu-foot {
     border-top: 2px solid var(--border);
     padding: 0.75rem 1.5rem;
     text-align: center;
-    font-size: 0.78rem;
+    font-size: 0.8rem;
     color: var(--fg-mute-2);
   }
 
-  .section { max-width: 54rem; margin: 0 auto; padding: 3.5rem 1.5rem 0; }
+  .scroll-cue {
+    position: relative; z-index: 1;
+    margin-top: 2.25rem;
+    font-family: "IBM Plex Mono", monospace;
+    font-size: 0.7rem;
+    letter-spacing: 0.15em;
+    text-transform: uppercase;
+    color: var(--fg-faint);
+    animation: bob 2.4s ease-in-out infinite;
+  }
+  @keyframes bob { 0%, 100% { transform: translateY(0); opacity: .6; } 50% { transform: translateY(5px); opacity: 1; } }
+
+  /* ---------- Sections ---------- */
+  .section { max-width: 58rem; margin: 0 auto; padding: 3.5rem 1.5rem 0; }
   .section-head { display: flex; align-items: center; gap: 0.75rem; margin-bottom: 1.5rem; }
   .section-num {
-    background: var(--accent);
-    color: oklch(0.1 0.005 60);
-    font-family: "IBM Plex Mono", monospace;
-    font-weight: 700;
-    font-size: 0.85rem;
-    padding: 0.25rem 0.6rem;
-    letter-spacing: 0.04em;
+    display: block; flex-shrink: 0;
+    width: 0.8rem; height: 0.8rem;
+    background: var(--copper);
   }
   .section-head h2 {
-    text-transform: uppercase;
-    letter-spacing: 0.03em;
-    font-size: 1.15rem;
-    font-weight: 700;
-    color: var(--fg-strong);
-    margin: 0;
+    text-transform: uppercase; letter-spacing: 0.03em; font-size: 1.15rem; font-weight: 700;
+    color: var(--parchment); margin: 0;
   }
 
-  .examples { display: flex; flex-direction: column; gap: 0.6rem; }
-  .example {
-    display: flex;
-    gap: 0.75rem;
-    align-items: flex-start;
-    background: var(--bg-inset);
-    border: 1px solid var(--border);
-    border-left: 4px solid var(--accent);
-    padding: 0.9rem 1.1rem;
-    box-shadow: inset 1px 1px 3px oklch(0 0 0 / 0.4);
+  /* ---------- Ask it things like (rotating Q/A) ---------- */
+  .qa-scene { position: relative; padding: 2rem 1.5rem 1rem; overflow: hidden; }
+  .qa-ambient {
+    position: absolute; left: 50%; top: 50%;
+    width: 42rem; height: 42rem;
+    margin: -21rem 0 0 -21rem;
+    background:
+      radial-gradient(circle at 30% 30%, oklch(0.42 0.13 55 / .22), transparent 55%),
+      radial-gradient(circle at 72% 68%, oklch(0.4 0.1 220 / .16), transparent 55%);
+    animation: spin 60s linear infinite;
+    will-change: transform;
+    pointer-events: none;
   }
-  .example .prompt { font-family: "IBM Plex Mono", monospace; color: var(--accent); flex-shrink: 0; font-weight: 700; }
-  .example p { margin: 0; font-family: "IBM Plex Mono", monospace; font-size: 0.85rem; line-height: 1.6; color: oklch(0.8 0.003 60); }
-
-  .features {
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .qa-stage {
+    position: relative; z-index: 1;
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-    gap: 0.85rem;
-  }
-  .feature {
-    background: var(--bg-card);
-    border: 1px solid var(--border);
-    box-shadow: inset 1px 1px 0 oklch(0.3 0.005 60);
-    padding: 1.1rem;
-    display: flex;
+    grid-template-columns: 1fr;
     gap: 1rem;
-    align-items: flex-start;
+    max-width: 54rem;
+    margin: 0 auto;
+    min-height: 11rem;
+  }
+  @media (min-width: 760px) {
+    .qa-stage { grid-template-columns: 1fr 1fr; gap: 1.5rem; }
+  }
+  .qa-col { padding: 0.2rem 0.25rem; }
+  .qa-label {
+    display: flex; align-items: center; gap: 0.45rem;
+    font-family: "Titillium Web", sans-serif;
+    font-size: 0.78rem;
+    font-weight: 700;
+    color: var(--fg-muted);
+    margin-bottom: 0.55rem;
+  }
+  .qa-label::before {
+    content: ""; display: inline-block;
+    width: 8px; height: 8px; border-radius: 50%;
+  }
+  .qa-question .qa-label::before { background: var(--sky); }
+  .qa-response .qa-label::before { background: var(--copper); }
+  .qa-question .qa-text {
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 0.9rem 1.1rem;
+  }
+  .qa-response .qa-text { padding: 0 0.15rem; }
+  .qa-text {
+    margin: 0;
+    font-family: "Titillium Web", sans-serif;
+    font-size: 0.95rem;
+    line-height: 1.6;
+    color: var(--fg);
+    min-height: 4.6em;
+  }
+  .qa-text .caret {
+    display: inline-block;
+    width: 0.4em;
+    color: var(--copper-light);
+    animation: blink 1s step-end infinite;
+  }
+  @keyframes blink { 50% { opacity: 0; } }
+
+  /* ---------- What's included ---------- */
+  .features { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 0.85rem; }
+  .feature {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    box-shadow: inset 1px 1px 0 oklch(0.3 0.01 55 / .4);
+    padding: 1.1rem;
+    display: flex; gap: 1rem; align-items: flex-start;
   }
   .feature-icon {
-    flex-shrink: 0;
-    width: 46px;
-    height: 46px;
+    flex-shrink: 0; width: 46px; height: 46px;
     background-image:
       linear-gradient(45deg, var(--border) 25%, transparent 25%, transparent 75%, var(--border) 75%),
       linear-gradient(45deg, var(--border) 25%, transparent 25%, transparent 75%, var(--border) 75%);
-    background-size: 12px 12px;
-    background-position: 0 0, 6px 6px;
-    background-color: var(--bg-well);
+    background-size: 12px 12px; background-position: 0 0, 6px 6px;
+    background-color: var(--void);
     border: 1px solid var(--border);
-    box-shadow: inset 1px 1px 3px oklch(0 0 0 / 0.6);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-family: "IBM Plex Mono", monospace;
-    font-size: 0.62rem;
-    color: var(--accent-light);
-    font-weight: 600;
+    box-shadow: inset 1px 1px 3px oklch(0 0 0 / .6);
+    display: flex; align-items: center; justify-content: center;
+    color: var(--copper-light);
   }
-  .feature h3 {
-    font-weight: 700;
-    font-size: 0.95rem;
-    text-transform: uppercase;
-    color: var(--fg-strong);
-    margin: 0 0 0.3rem;
-  }
+  .feature-icon svg { width: 22px; height: 22px; }
+  .feature h3 { font-weight: 700; font-size: 0.95rem; text-transform: uppercase; color: var(--parchment); margin: 0 0 0.3rem; }
   .feature p { margin: 0; font-size: 0.85rem; color: var(--fg-mute-2); line-height: 1.5; }
-  .feature code {
-    background: var(--bg-panel-head);
-    padding: 0.1em 0.35em;
-    font-size: 0.9em;
-  }
+  .feature code { background: var(--void); padding: 0.1em 0.35em; font-size: 0.9em; }
 
   .also-included {
-    font-size: 0.85rem;
-    color: var(--fg-faint);
-    margin: 1.5rem 0 0;
-    max-width: 54rem;
-    margin-left: auto;
-    margin-right: auto;
-    padding: 0 1.5rem;
+    font-size: 0.85rem; color: var(--fg-faint); margin: 1.5rem auto 0; max-width: 58rem; padding: 0 1.5rem;
   }
-  .also-included code {
-    background: var(--bg-panel-head);
-    padding: 0.1em 0.4em;
-  }
+  .also-included code { background: var(--void); padding: 0.1em 0.4em; }
 
-  .site-footer { max-width: 54rem; margin: 0 auto; padding: 4rem 1.5rem 3rem; }
+  .site-footer { max-width: 58rem; margin: 0 auto; padding: 4rem 1.5rem 3rem; }
   .site-footer .stripe {
     height: 4px;
-    background: repeating-linear-gradient(-45deg, var(--accent-dim), var(--accent-dim) 12px, var(--bg-panel-head) 12px, var(--bg-panel-head) 24px);
+    background: repeating-linear-gradient(-45deg, var(--copper-dim), var(--copper-dim) 12px, var(--void) 12px, var(--void) 24px);
     margin-bottom: 1.5rem;
   }
-  .site-footer .row {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 1.5rem;
-    align-items: center;
-    justify-content: space-between;
-  }
-  .site-footer .links {
-    display: flex;
-    gap: 1.25rem;
-    font-size: 0.85rem;
-    font-family: "IBM Plex Mono", monospace;
-  }
-  .site-footer .meta {
-    font-family: "IBM Plex Mono", monospace;
-    font-size: 0.72rem;
-    color: var(--fg-faint-2);
-  }
+  .site-footer .row { display: flex; flex-wrap: wrap; gap: 1.5rem; align-items: center; justify-content: space-between; }
+  .site-footer .links { display: flex; gap: 1.25rem; font-size: 0.85rem; font-family: "IBM Plex Mono", monospace; }
 </style>
 </head>
 <body>
@@ -304,134 +386,155 @@
   <span>MODEL CONTEXT PROTOCOL &middot; v0.1.0</span>
 </div>
 
-<div class="hero">
-  <div class="hero-inner">
-    <h1>factorio<span>-</span>mcp<span>-</span>server</h1>
-    <p>
+<div class="menu-scene">
+  <div class="terrain-color"></div>
+  <div class="terrain-grid"></div>
+  <div class="terrain-vignette"></div>
+
+  <div class="scene-inner">
+    <div class="logo">
+      <span class="logo-main">Factorio</span>
+      <span class="logo-badge">MCP Server</span>
+    </div>
+    <p class="tagline">
       An MCP server that gives an LLM assistant accurate, current Factorio data:
       recipes and prototypes, official Lua API docs, production-ratio and
       full-chain math, blueprint import/export, mod portal listings, and
       planet-aware resource lookups.
     </p>
-  </div>
-</div>
 
-<div class="menu-wrap">
-  <div class="menu">
-    <div class="menu-head">Select Connection Method</div>
-    <div class="menu-body">
-      <div class="option">
-        <div class="option-tab primary"><span class="arrow">&#9654;</span> Use the Hosted Instance</div>
-        <div class="option-body">
-          <p>Zero setup &mdash; add the public connector, no install or build.</p>
+    <div class="menu">
+      <span class="rivet tl"></span><span class="rivet tr"></span><span class="rivet bl"></span><span class="rivet br"></span>
+      <div class="menu-head" id="menu-head">Select Connection Method</div>
+      <div class="menu-body">
+        <div class="menu-summary" id="menu-summary">
+          <button class="option-card primary" type="button" data-flip="hosted">
+            <div class="option-card-head"><span class="arrow">&#9654;</span> Use the Hosted Instance</div>
+            <ul class="option-points">
+              <li><strong>Setup</strong>Paste one URL &mdash; no install, live in seconds.</li>
+              <li><strong>Data</strong>Static snapshot (vanilla + Space Age) &mdash; not your live game.</li>
+            </ul>
+          </button>
+          <button class="option-card secondary" type="button" data-flip="self">
+            <div class="option-card-head"><span class="arrow">&#9654;</span> Self-Host Locally</div>
+            <ul class="option-points">
+              <li><strong>Setup</strong>Clone + build &mdash; a few terminal commands.</li>
+              <li><strong>Data</strong>Reads your actual install &mdash; your version, your mods, always accurate.</li>
+            </ul>
+          </button>
+        </div>
+
+        <div class="menu-detail" id="menu-detail-hosted" hidden>
+          <button class="back-btn" type="button" data-back>&larr; Back</button>
           <div>
             <div class="hint">Claude apps &rarr; Settings &rarr; Connectors &rarr; Add custom connector</div>
-            <code>https://factorio-mcp-server.fly.dev/mcp</code>
+            <div class="snippet">
+              <code id="snippet-url">https://factorio-mcp-server.fly.dev/mcp</code>
+              <button class="copy-btn" type="button" data-copy-target="snippet-url">Copy</button>
+            </div>
           </div>
           <div>
             <div class="hint">Claude Code</div>
-            <code>claude mcp add --transport http factorio https://factorio-mcp-server.fly.dev/mcp</code>
+            <div class="snippet">
+              <code id="snippet-cli">claude mcp add --transport http factorio https://factorio-mcp-server.fly.dev/mcp</code>
+              <button class="copy-btn" type="button" data-copy-target="snippet-cli">Copy</button>
+            </div>
           </div>
-          <p class="note">Data: static, pinned-version snapshot (vanilla + Space Age, no mods) &mdash; not your live install.</p>
+          <p class="note">Static, pinned-version snapshot (vanilla + Space Age, no mods) &mdash; not your live install. There's no one-click install for custom connectors yet.</p>
         </div>
-      </div>
 
-      <div class="option">
-        <div class="option-tab secondary"><span class="arrow">&#9654;</span> Self-Host Locally</div>
-        <div class="option-body">
-          <p>Your actual Factorio version, your actual enabled mods &mdash; live-install accuracy.</p>
-          <pre>git clone https://github.com/alecraso/factorio-mcp-server.git
-cd factorio-mcp-server
-npm ci
-npm run build
-claude mcp add factorio -- node "$(pwd)/dist/index.js"</pre>
-          <p class="note">Auto-detects Steam/standalone installs on macOS, Linux, Windows &mdash; see <a href="https://github.com/alecraso/factorio-mcp-server/blob/main/PLATFORM_SUPPORT.md">PLATFORM_SUPPORT.md</a>.</p>
+        <div class="menu-detail" id="menu-detail-self" hidden>
+          <button class="back-btn" type="button" data-back>&larr; Back</button>
+          <p class="note">Reads your actual Factorio version and enabled mods, so results always match your real install instead of a static snapshot.</p>
+          <a class="option-link" href="https://github.com/alecraso/factorio-mcp-server">Setup instructions <span aria-hidden="true">&rarr;</span></a>
         </div>
       </div>
     </div>
-    <div class="menu-foot">Want your own hosted copy? See <a href="https://github.com/alecraso/factorio-mcp-server/blob/main/DEPLOY.md">DEPLOY.md</a>.</div>
+
+    <div class="scroll-cue">&#9660; scroll</div>
   </div>
 </div>
 
-<div class="section">
-  <div class="section-head">
-    <span class="section-num">01</span>
+<div class="qa-scene">
+  <div class="qa-ambient" aria-hidden="true"></div>
+  <div class="section-head" style="max-width: 54rem; margin-left: auto; margin-right: auto;">
+    <span class="section-num"></span>
     <h2>Ask It Things Like</h2>
   </div>
-  <div class="examples">
-    <div class="example">
-      <span class="prompt">&gt;</span>
-      <p>I need 20 chemical science packs/sec on Gleba, using biosulfur and bioplastic instead of the petroleum recipes. Break it all the way down to raw inputs.</p>
+  <div class="qa-stage">
+    <div class="qa-col qa-question">
+      <div class="qa-label">You</div>
+      <p class="qa-text"><span id="qa-q"></span><span class="caret">&#9615;</span></p>
     </div>
-    <div class="example">
-      <span class="prompt">&gt;</span>
-      <p>Here's a blueprint string from Factorio Prints &mdash; how many electric furnaces does it actually have, and does the ratio match the beacon layout?</p>
-    </div>
-    <div class="example">
-      <span class="prompt">&gt;</span>
-      <p>I modded planet entry/exit trajectories for Factorio 2.1's new procession system &mdash; how do I make my procession definition work?</p>
-    </div>
-    <div class="example">
-      <span class="prompt">&gt;</span>
-      <p>When did Wube change the biter spawn logic?</p>
-    </div>
-    <div class="example">
-      <span class="prompt">&gt;</span>
-      <p>What mods should I use for better train logistics?</p>
+    <div class="qa-col qa-response">
+      <div class="qa-label">factorio-mcp-server</div>
+      <p class="qa-text"><span id="qa-r"></span><span class="caret">&#9615;</span></p>
     </div>
   </div>
 </div>
 
 <div class="section">
   <div class="section-head">
-    <span class="section-num">02</span>
+    <span class="section-num"></span>
     <h2>What's Included</h2>
   </div>
   <div class="features">
     <div class="feature">
-      <div class="feature-icon">RCP</div>
+      <div class="feature-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg>
+      </div>
       <div>
         <h3>Recipes &amp; prototypes</h3>
         <p>Raw <code>data.raw</code> prototype lookups, fuzzy name search, curated Factoriopedia-style recipe views.</p>
       </div>
     </div>
     <div class="feature">
-      <div class="feature-icon">MTH</div>
+      <div class="feature-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18M5 7h14M5 7 3 12h4L5 7ZM19 7l-2 5h4l-2-5Z"/></svg>
+      </div>
       <div>
-        <h3>Production math</h3>
+        <h3>Ratio Calculation</h3>
         <p>Machine counts for a target output rate, with module/beacon effects, and full recursive chains down to raw resources.</p>
       </div>
     </div>
     <div class="feature">
-      <div class="feature-icon">API</div>
+      <div class="feature-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7 2.5h7l4 4V21a.5.5 0 0 1-.5.5h-11A.5.5 0 0 1 6 21V3a.5.5 0 0 1 .5-.5Z"/><path d="M9 12h6M9 15.5h6M9 8.5h3"/></svg>
+      </div>
       <div>
         <h3>API docs &amp; changelog</h3>
         <p>Official runtime/prototype Lua API docs from lua-api.factorio.com, plus searchable version changelog.</p>
       </div>
     </div>
     <div class="feature">
-      <div class="feature-icon">BP</div>
+      <div class="feature-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="17" height="17" rx="1"/><path d="M9 3.5v17M15 3.5v17M3.5 9h17M3.5 15h17"/></svg>
+      </div>
       <div>
         <h3>Blueprints</h3>
         <p>Import from factorioprints.com/factoriobin.com, and raw string &lt;-&gt; JSON conversion.</p>
       </div>
     </div>
     <div class="feature">
-      <div class="feature-icon">PLN</div>
+      <div class="feature-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="6"/><ellipse cx="12" cy="12" rx="10" ry="3.2"/></svg>
+      </div>
       <div>
         <h3>Planets</h3>
         <p>What's actually minable/pumpable on a given planet, plus an all-planet resource lookup in one call.</p>
       </div>
     </div>
     <div class="feature">
-      <div class="feature-icon">MOD</div>
+      <div class="feature-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3.5h4a1.5 1.5 0 0 1 0 3 1.5 1.5 0 0 0 0 3h5.5v4a1.5 1.5 0 0 1-3 0 1.5 1.5 0 0 0 0 3v3.5H3.5V13a1.5 1.5 0 0 0 3 0 1.5 1.5 0 0 0-3 0V9h5.5a1.5 1.5 0 0 0 0-3 1.5 1.5 0 0 1 0-3Z"/></svg>
+      </div>
       <div>
         <h3>Mods</h3>
         <p>Mod portal search and details.</p>
       </div>
     </div>
   </div>
-  <p class="also-included">Also included: a <code>factorio://planets</code> resource (all-planet data precomputed in one call) and a <code>plan_chain</code> prompt that walks a production chain into planet-viable form.</p>
+  <p class="also-included">Also included: a <code>plan_chain</code> prompt that walks a production chain into planet-viable form.</p>
 </div>
 
 <div class="site-footer">
@@ -440,11 +543,116 @@ claude mcp add factorio -- node "$(pwd)/dist/index.js"</pre>
     <div class="links">
       <a href="https://github.com/alecraso/factorio-mcp-server">Source on GitHub</a>
       <a href="/llms.txt">llms.txt</a>
-      <a href="/health">health</a>
     </div>
-    <div class="meta">source.kind: "static" | "live" on every response</div>
   </div>
 </div>
+
+<script>
+(function () {
+  "use strict";
+
+  document.querySelectorAll(".copy-btn").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      var target = document.getElementById(btn.getAttribute("data-copy-target"));
+      if (!target) return;
+      navigator.clipboard.writeText(target.textContent.trim()).then(function () {
+        var original = btn.textContent;
+        btn.textContent = "Copied!";
+        setTimeout(function () { btn.textContent = original; }, 1500);
+      });
+    });
+  });
+
+  var menuHeadEl = document.getElementById("menu-head");
+  var menuHeadDefault = menuHeadEl.textContent;
+  var menuSummaryEl = document.getElementById("menu-summary");
+  var flipLabels = { hosted: "Use the Hosted Instance", self: "Self-Host Locally" };
+
+  document.querySelectorAll("[data-flip]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      var key = btn.getAttribute("data-flip");
+      menuSummaryEl.hidden = true;
+      var detail = document.getElementById("menu-detail-" + key);
+      if (detail) detail.hidden = false;
+      menuHeadEl.textContent = flipLabels[key] || menuHeadDefault;
+    });
+  });
+
+  document.querySelectorAll("[data-back]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      document.querySelectorAll(".menu-detail").forEach(function (el) { el.hidden = true; });
+      menuSummaryEl.hidden = false;
+      menuHeadEl.textContent = menuHeadDefault;
+    });
+  });
+
+  var pairs = [
+    {
+      q: "I need 20 chemical science packs/sec on Gleba, using biosulfur and bioplastic instead of the petroleum recipes. Break it all the way down to raw inputs.",
+      r: "Chain resolved: 20/s chemical science needs 34.3/s biosulfur + 12.9/s bioplastic, down to 71.6/s yumako mash + 48.2/s jellynut mash at the roots. 7x bioflux facilities, 4x bioplastic assemblers."
+    },
+    {
+      q: "Here's a blueprint string from Factorio Prints — how many electric furnaces does it actually have, and does the ratio match the beacon layout?",
+      r: "Decoded: 32 electric furnaces, 24 speed-3 beacons, 96 speed-3 modules. Ratio checks out — 4 furnaces per beacon pair, consistent with a prod-module base layer."
+    },
+    {
+      q: "I modded planet entry/exit trajectories for Factorio 2.1's new procession system — how do I make my procession definition work?",
+      r: "procession prototype found — 14 fields including bidirectional_intro and arrival_effects. Your definition is missing charting_distance; here's the full field list from the prototype API."
+    },
+    {
+      q: "When did Wube change the biter spawn logic?",
+      r: "0.18.24 (2020-06-01): “Increased pollution required for biter attacks by roughly 3x.” Spawn logic changed again in 1.1 for the expansion's evolution mechanics."
+    },
+    {
+      q: "What mods should I use for better train logistics?",
+      r: "Top matches by mod-portal downloads: flib-based logistics trains, LTN-style network dispatch, and a couple of signal-rail-block helpers — ranked and linked."
+    }
+  ];
+
+  var qEl = document.getElementById("qa-q");
+  var rEl = document.getElementById("qa-r");
+  var reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  function sleep(ms) { return new Promise(function (resolve) { setTimeout(resolve, ms); }); }
+
+  function typeInto(el, text, speed) {
+    return new Promise(function (resolve) {
+      if (reduceMotion) {
+        el.textContent = text;
+        resolve();
+        return;
+      }
+      var idx = 0;
+      el.textContent = "";
+      var id = setInterval(function () {
+        idx++;
+        el.textContent = text.slice(0, idx);
+        if (idx >= text.length) {
+          clearInterval(id);
+          resolve();
+        }
+      }, speed);
+    });
+  }
+
+  function cycle() {
+    var i = 0;
+    (async function loop() {
+      while (true) {
+        var pair = pairs[i % pairs.length];
+        await typeInto(qEl, pair.q, 26);
+        await sleep(350);
+        await typeInto(rEl, pair.r, 20);
+        await sleep(reduceMotion ? 0 : 3600);
+        if (reduceMotion) return;
+        i++;
+      }
+    })();
+  }
+
+  cycle();
+})();
+</script>
 
 </body>
 </html>
