@@ -44,6 +44,12 @@ export interface ModulePrototypeShape {
   effect?: ModuleEffect;
 }
 
+export interface SurfaceCondition {
+  property: string;
+  min?: number;
+  max?: number;
+}
+
 export interface CraftingMachinePrototypeShape {
   crafting_speed?: number;
   crafting_categories?: string[];
@@ -51,6 +57,8 @@ export interface CraftingMachinePrototypeShape {
   allowed_effects?: string[];
   energy_usage?: string;
   effect_receiver?: { base_effect?: ModuleEffect };
+  /** e.g. the crusher's `[{property: "gravity", min: 0, max: 0}]` — zero-gravity-only, i.e. space-platform-only; planets have nonzero gravity. */
+  surface_conditions?: SurfaceCondition[];
 }
 
 export interface BeaconPrototypeShape {

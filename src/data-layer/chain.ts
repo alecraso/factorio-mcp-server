@@ -9,7 +9,7 @@ import {
   getTileFluidIndex,
   getPumpingCandidates,
 } from "./indexes.js";
-import { pickMachine, resolveTargetResult, lookupName, productivityAdjustedAmount } from "./ratio.js";
+import { pickMachine, resolveTargetResult, lookupName, productivityAdjustedAmount, isRecipePlanetCompatible } from "./ratio.js";
 import type { DataRaw, DataRawResult } from "./types.js";
 import type {
   RecipeIngredientOrProduct,
@@ -36,11 +36,14 @@ export interface CalculateProductionChainOptions {
    * list_planet_resources actually reports for this planet — a resource or
    * tile-pumpable fluid existing in data.raw doesn't mean it's available
    * here (e.g. calcite exists but doesn't autoplace on Gleba; Vulcanus's
-   * sulfuric-acid-geyser doesn't autoplace on Fulgora). Recipe/spoilage
-   * producers are unaffected — those aren't planet-restricted the way raw
-   * resources are. A leaf with no planet-viable producer at all comes back
+   * sulfuric-acid-geyser doesn't autoplace on Fulgora). Recipe producers are
+   * also excluded when every machine that can craft them requires zero
+   * gravity (space-platform-only, e.g. the crusher) — a planet surface can
+   * never build one (#54). Spoilage producers are otherwise unaffected —
+   * they aren't planet-restricted the way raw resources or space-only
+   * machines are. A leaf with no planet-viable producer at all comes back
    * `kind: "unresolved"` with `unresolvedReason` explaining why, rather than
-   * silently defaulting to an off-planet resource.
+   * silently defaulting to an off-planet resource or an unbuildable recipe.
    */
   planetName?: string;
   /**
@@ -301,11 +304,15 @@ interface ResolveResult {
  * When `planetContext` is given, mining and pumping candidates are
  * restricted to what actually autoplays on that planet — a resource or
  * tile-pumpable fluid existing in data.raw at all doesn't mean it's
- * available here. Recipe/spoilage/recycling producers are never
- * planet-filtered: unlike raw resources, a crafting recipe isn't tied to a
- * specific planet in the game's own data model. recipeSelections still wins
- * outright over both planet filtering and the allowRecycling gate — an
- * explicit override is trusted as-is.
+ * available here. Recipe candidates are restricted too, but along a
+ * different axis: a recipe is excluded only when *every* machine able to
+ * craft it requires zero gravity (space-platform-only, e.g. the crusher for
+ * "crushing") — most recipes have no such restriction and work identically
+ * everywhere, unlike raw resources (#54). Spoilage/recycling producers are
+ * never planet-filtered — spoilage has no machine to restrict, and recycling
+ * is opt-in/last-resort regardless. recipeSelections still wins outright
+ * over all of the above (planet filtering, the gravity check, and the
+ * allowRecycling gate) — an explicit override is trusted as-is.
  */
 function resolveProducer(
   dataRaw: DataRaw,
@@ -427,8 +434,22 @@ function resolveProducer(
     }
   }
 
-  if (producerRecipes.length > 0) {
-    const chosenName = pickBestProducerRecipe(dataRaw, producerRecipes, name);
+  // On a planet, a recipe craftable only in a zero-gravity (space-platform-
+  // only) machine — e.g. metallic-asteroid-crushing, craftable only in the
+  // crusher — can never actually be built here, so it's excluded from
+  // selection the same way an off-planet resource/tile is above (#54).
+  // allProducerCandidates below stays unfiltered so it's still visible as an
+  // alternate — the exclusion is planet context, not a real invalidity.
+  const planetViableProducerRecipes = planetContext
+    ? producerRecipes.filter((candidateName) => {
+        const candidate = dataRaw.recipe?.[candidateName] as RecipePrototypeShape;
+        const categories = candidate.categories ?? [candidate.category ?? "crafting"];
+        return isRecipePlanetCompatible(dataRaw, categories);
+      })
+    : producerRecipes;
+
+  if (planetViableProducerRecipes.length > 0) {
+    const chosenName = pickBestProducerRecipe(dataRaw, planetViableProducerRecipes, name);
     return { producer: buildRecipeProducer(dataRaw, chosenName, type, name, allProducerCandidates) };
   }
 
@@ -476,6 +497,13 @@ function resolveProducer(
     return {
       producer: null,
       unresolvedReason: `"${name}" is pumpable from tiles [${pumpTiles.join(", ")}], but those don't autoplace on ${planetContext.planetName} — needs an import or an alternate producer.`,
+    };
+  }
+
+  if (planetContext && producerRecipes.length > 0 && planetViableProducerRecipes.length === 0) {
+    return {
+      producer: null,
+      unresolvedReason: `"${name}" is produced by [${producerRecipes.join(", ")}], but every one of those is only craftable in a space-platform-only machine — needs an import or an alternate producer on ${planetContext.planetName}.`,
     };
   }
 
