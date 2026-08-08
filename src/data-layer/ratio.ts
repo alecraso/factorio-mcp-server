@@ -191,6 +191,36 @@ export function pickMachine(
   return best!;
 }
 
+/** True when a machine's `surface_conditions` pin gravity to exactly 0 — the space-platform-only marker (e.g. the crusher); planets always have nonzero gravity. */
+function requiresZeroGravity(machine: CraftingMachinePrototypeShape): boolean {
+  return (machine.surface_conditions ?? []).some((c) => c.property === "gravity" && c.min === 0 && c.max === 0);
+}
+
+/**
+ * False only when *every* machine capable of at least one of `categories`
+ * requires zero gravity (e.g. "crushing", craftable only in the crusher) —
+ * i.e. the recipe can only ever run on a space platform, never a planet
+ * surface. A recipe with no known machine at all (candidates.size === 0) is
+ * treated as compatible rather than filtered out here — that's a data/
+ * config error for pickMachine to surface when the recipe is actually
+ * chosen, not something this planet check should silently mask.
+ */
+export function isRecipePlanetCompatible(dataRaw: DataRaw, categories: string[]): boolean {
+  const index = getCraftingCategoryIndex(dataRaw);
+  const candidates = new Map<string, { type: string; name: string }>();
+  for (const category of categories) {
+    for (const ref of index.get(category) ?? []) {
+      candidates.set(`${ref.type}:${ref.name}`, ref);
+    }
+  }
+  if (candidates.size === 0) return true;
+  for (const { type, name } of candidates.values()) {
+    const prototype = dataRaw[type]?.[name] as CraftingMachinePrototypeShape | undefined;
+    if (!prototype || !requiresZeroGravity(prototype)) return true;
+  }
+  return false;
+}
+
 function findMachineByName(
   dataRaw: DataRaw,
   categories: string[],

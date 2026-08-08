@@ -647,6 +647,64 @@ test("planetName given, recipeSelections still wins outright over planet filteri
   assert.equal(ore.recipeName, "ore-from-recipe");
 });
 
+test("planetName given, only recipe producer requires zero gravity (space-platform-only): falls through to spoilage instead of an unbuildable recipe (#54)", async () => {
+  const dataRaw: DataRaw = {
+    ...DATA_RAW,
+    recipe: {
+      ...DATA_RAW.recipe,
+      "ore-from-crusher": {
+        categories: ["crushing"],
+        ingredients: [{ type: "item", name: "plate", amount: 1 }],
+        results: [{ type: "item", name: "ore", amount: 2 }],
+        energy_required: 1,
+      },
+    },
+    "assembling-machine": {
+      ...DATA_RAW["assembling-machine"],
+      crusher: { crafting_speed: 1, crafting_categories: ["crushing"], surface_conditions: [{ property: "gravity", min: 0, max: 0 }] },
+    },
+  };
+  const result = await calculateProductionChain({ recipeName: "widget", targetRatePerSecond: 1, planetName: "bare-planet" }, deps(dataRaw));
+  const ore = byKey(result.nodes, "item:ore");
+  assert.equal(ore.kind, "spoilage");
+  assert.equal(ore.recipeName, "ore-bacteria");
+  // Still surfaced informationally, just not chosen — a space platform could use it.
+  assert.ok(ore.alternateRecipes?.includes("ore-from-crusher"));
+});
+
+test("planetName given, every recipe producer is space-platform-only and no other producer exists: flags unresolved with a reason", async () => {
+  const dataRaw: DataRaw = {
+    ...DATA_RAW,
+    recipe: {
+      ...DATA_RAW.recipe,
+      "moonrock-user": {
+        categories: ["crafting"],
+        ingredients: [{ type: "item", name: "moonrock", amount: 1 }],
+        results: [{ type: "item", name: "moonrock-user", amount: 1 }],
+        energy_required: 1,
+      },
+      "moonrock-crushing": {
+        categories: ["crushing"],
+        ingredients: [{ type: "item", name: "plate", amount: 1 }],
+        results: [{ type: "item", name: "moonrock", amount: 1 }],
+        energy_required: 1,
+      },
+    },
+    "assembling-machine": {
+      ...DATA_RAW["assembling-machine"],
+      crusher: { crafting_speed: 1, crafting_categories: ["crushing"], surface_conditions: [{ property: "gravity", min: 0, max: 0 }] },
+    },
+  };
+  const result = await calculateProductionChain(
+    { recipeName: "moonrock-user", targetRatePerSecond: 1, planetName: "bare-planet" },
+    deps(dataRaw),
+  );
+  const moonrock = byKey(result.nodes, "item:moonrock");
+  assert.equal(moonrock.kind, "unresolved");
+  assert.match(moonrock.unresolvedReason ?? "", /space-platform-only/);
+  assert.match(moonrock.unresolvedReason ?? "", /bare-planet/);
+});
+
 test("allowRecycling omitted (default false): a recycling-only ingredient stays unresolved", async () => {
   const result = await calculateProductionChain({ recipeName: "gizmo-user", targetRatePerSecond: 1 }, deps());
   const gizmo = byKey(result.nodes, "item:gizmo");
