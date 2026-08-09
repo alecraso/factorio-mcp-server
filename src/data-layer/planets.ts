@@ -33,7 +33,18 @@ export interface PlanetMinableEntity {
 export interface PlanetResources {
   /** `resource`-type prototypes that autoplace on this planet — the conventional mining-drill-on-a-patch case. */
   resources: PlanetResourceEntry[];
-  /** Other autoplaced entities with a `minable` field but not data.raw type "resource" (e.g. minable decorative rocks). Worth checking — some are drill-minable too. */
+  /**
+   * Other autoplaced entities with a `minable` field but not data.raw type
+   * "resource" — decorative/landscaping entities like Gleba's stromatolites
+   * or Vulcanus's volcanic rocks, not ordinary ore patches. Never
+   * mining-drill-automatable: a mining-drill's `resource_categories` can
+   * only ever match a `resource`-type prototype's `category`, a field these
+   * entities structurally don't have, regardless of what they yield when
+   * mined. Not modeled as a producer by `calculate_production_chain` —
+   * informational only (e.g. a one-off hand-mined starting boost), never a
+   * genuine alternative to that entity's real recipe/spoilage/mining
+   * producer for planning an automated build.
+   */
   otherMinableEntities: PlanetMinableEntity[];
   /** Fluids pumpable from this planet's tiles (via any `pumping_speed` prototype), derived from which tiles actually autoplace here. */
   pumpableTileFluids: string[];
@@ -121,8 +132,11 @@ function computePlanetResources(dataRaw: DataRaw, locale: LocaleData | null, pla
  * of requiring the caller to infer availability from a `resource` or
  * `recipe` existing in the data at all (it existing doesn't mean it spawns
  * on this planet — e.g. iron-ore/crude-oil exist in data.raw but don't spawn
- * on Vulcanus). calculate_production_chain has no planet awareness of its
- * own; use this first to build a planet-appropriate `recipeSelections`.
+ * on Vulcanus). calculate_production_chain's own `planetName` option already
+ * does this filtering internally (see resolveProducer in chain.ts) — this is
+ * for inspecting/comparing planets directly, or for building an explicit
+ * `recipeSelections` override when the default auto-selection isn't the one
+ * you want, not a required manual pre-step before every chain calculation.
  */
 export async function listPlanetResources(
   planetName: string,
