@@ -98,10 +98,11 @@ npm run lint
 npm test
 ```
 
-Single maintainer — issues welcome, but changes land via the maintainer's
-own PRs rather than outside contributions. See [DEPLOY.md](DEPLOY.md) for
-deployment and [PLATFORM_SUPPORT.md](PLATFORM_SUPPORT.md) for local-install
-detection status.
+Single maintainer, but issues and PRs are both welcome — branch protection
+on `main` requires the `build-and-test` check to pass. See
+[DEPLOY.md](DEPLOY.md) for deployment and
+[PLATFORM_SUPPORT.md](PLATFORM_SUPPORT.md) for local-install detection
+status.
 
 ## License
 
