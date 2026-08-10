@@ -70,18 +70,53 @@
 </p>
 
 <h2>Add this connector</h2>
-<p>Zero setup — this instance is already live and public.</p>
+<p>
+  Zero setup — a public remote MCP server (Streamable HTTP, OAuth with
+  dynamic client registration, no API key needed) at
+  <code>https://factorio-mcp-server.fly.dev/mcp</code>. Every client below
+  triggers a browser OAuth consent step on first connect.
+</p>
 <ul>
   <li>
     <strong>Claude apps (claude.ai, desktop, mobile):</strong>
-    Settings &rarr; Connectors &rarr; Add custom connector &rarr;
-    <code>https://factorio-mcp-server.fly.dev/mcp</code>
+    Settings &rarr; Connectors &rarr; Add custom connector &rarr; paste the URL.
   </li>
   <li>
     <strong>Claude Code:</strong>
     <pre><code>claude mcp add --transport http factorio https://factorio-mcp-server.fly.dev/mcp</code></pre>
   </li>
+  <li>
+    <strong>ChatGPT:</strong>
+    Settings &rarr; Apps &rarr; Advanced settings &rarr; enable Developer mode,
+    then Settings &rarr; Connectors &rarr; Advanced &rarr; Add custom connector
+    &rarr; paste the URL.
+  </li>
+  <li>
+    <strong>Cursor:</strong> add to <code>mcp.json</code>:
+    <pre><code>{ "mcpServers": { "factorio": { "url": "https://factorio-mcp-server.fly.dev/mcp" } } }</code></pre>
+  </li>
+  <li>
+    <strong>VS Code (GitHub Copilot Chat):</strong> add to <code>mcp.json</code>:
+    <pre><code>{ "servers": { "factorio": { "type": "http", "url": "https://factorio-mcp-server.fly.dev/mcp" } } }</code></pre>
+  </li>
+  <li>
+    <strong>Windsurf (Cascade):</strong> add to
+    <code>~/.codeium/windsurf/mcp_config.json</code>:
+    <pre><code>{ "mcpServers": { "factorio": { "serverUrl": "https://factorio-mcp-server.fly.dev/mcp" } } }</code></pre>
+  </li>
+  <li>
+    <strong>Gemini CLI:</strong> add to <code>~/.gemini/settings.json</code>,
+    then run <code>/mcp auth factorio</code>:
+    <pre><code>{ "mcpServers": { "factorio": { "httpUrl": "https://factorio-mcp-server.fly.dev/mcp" } } }</code></pre>
+  </li>
 </ul>
+<p>
+  Any other MCP client with Streamable HTTP + OAuth support should work the
+  same way by pointing it at the URL. Clients without native HTTP transport
+  (e.g. Zed, as of 2026) need a local stdio bridge like
+  <a href="https://www.npmjs.com/package/mcp-remote"><code>mcp-remote</code></a>
+  in front of the URL instead.
+</p>
 <p>
   Data comes from a static, pinned-version snapshot (vanilla + Space Age, no
   mods) rather than a live install — every tool response includes a
