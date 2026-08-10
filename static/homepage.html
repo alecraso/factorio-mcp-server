@@ -10,19 +10,23 @@
     color-scheme: light dark;
     --fg: #1b1b1b;
     --bg: #ffffff;
+    --card-bg: #f6f7f9;
     --muted: #5b5b5b;
     --border: #ddd;
-    --code-bg: #f4f4f4;
+    --code-bg: #eceef1;
     --link: #0554b3;
+    --shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 8px 24px rgba(15, 23, 42, 0.04);
   }
   @media (prefers-color-scheme: dark) {
     :root {
       --fg: #e8e8e8;
       --bg: #14161a;
+      --card-bg: #1a1d22;
       --muted: #a0a0a0;
       --border: #33363c;
-      --code-bg: #1d2024;
+      --code-bg: #20232a;
       --link: #7fb3ff;
+      --shadow: 0 1px 0 rgba(255, 255, 255, 0.02), 0 8px 24px rgba(0, 0, 0, 0.35);
     }
   }
   * { box-sizing: border-box; }
@@ -37,7 +41,24 @@
   }
   h1 { margin-bottom: 0.25rem; font-size: 1.75rem; }
   .tagline { color: var(--muted); margin-top: 0; }
-  h2 { margin-top: 2.5rem; font-size: 1.2rem; border-bottom: 1px solid var(--border); padding-bottom: 0.35rem; }
+  .card {
+    margin-top: 1.75rem;
+    background: var(--card-bg);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 1.75rem 1.75rem 2rem;
+    box-shadow: var(--shadow);
+  }
+  h2 { margin: 0 0 1.25rem; font-size: 1.2rem; }
+  h2::after {
+    content: "";
+    display: block;
+    width: 2.5rem;
+    height: 3px;
+    margin-top: 0.5rem;
+    background: var(--link);
+    border-radius: 2px;
+  }
   a { color: var(--link); }
   code, pre {
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -46,17 +67,19 @@
   code { background: var(--code-bg); padding: 0.15em 0.4em; border-radius: 4px; }
   pre {
     background: var(--code-bg);
+    border: 1px solid var(--border);
     padding: 0.9rem 1rem;
     border-radius: 6px;
     overflow-x: auto;
   }
-  pre code { background: none; padding: 0; }
+  pre code { background: none; padding: 0; border: none; }
   table { width: 100%; border-collapse: collapse; margin-top: 1rem; }
   th, td { text-align: left; padding: 0.5rem 0.6rem; border-bottom: 1px solid var(--border); vertical-align: top; }
   th { color: var(--muted); font-weight: 600; }
   td:first-child { white-space: nowrap; }
-  ul { padding-left: 1.25rem; }
-  footer { margin-top: 3rem; color: var(--muted); font-size: 0.85em; }
+  ul { padding-left: 1.25rem; margin-bottom: 0; }
+  li + li { margin-top: 0.5rem; }
+  footer { margin-top: 2.5rem; color: var(--muted); font-size: 0.85em; }
 </style>
 </head>
 <body>
@@ -69,6 +92,7 @@
   planet-aware resource lookups.
 </p>
 
+<section class="card">
 <h2>Add this connector</h2>
 <p>
   Zero setup — a public remote MCP server (Streamable HTTP, OAuth with
@@ -122,7 +146,9 @@
   mods) rather than a live install — every tool response includes a
   <code>source</code> field so you can check what you're getting.
 </p>
+</section>
 
+<section class="card">
 <h2>What it can do</h2>
 <table>
   <thead>
@@ -150,20 +176,21 @@
   resource data precomputed in one call) and a <code>plan_chain</code> prompt
   that walks a production chain into planet-viable form.
 </p>
+</section>
 
+<section class="card">
 <h2>Other ways to use this</h2>
-<ul>
-  <li>Want live-install accuracy (your actual game version, your actual
-    mods) instead of the hosted static snapshot? Self-host locally — see the
-    README's "Self-host locally" section.</li>
-  <li>Want your own hosted copy, with your own uptime and OAuth client
-    registrations? See <code>DEPLOY.md</code> for the Docker/Fly.io runbook.</li>
-</ul>
+<p>
+  Want live-install accuracy (your actual game version, your actual mods)
+  instead of the hosted static snapshot? Self-host locally — see the
+  <a href="https://github.com/alecraso/factorio-mcp-server#2-self-host-locally-your-own-install-live-data">README's
+  "Self-host locally" section</a>.
+</p>
+</section>
 
 <footer>
   <a href="https://github.com/alecraso/factorio-mcp-server">Source on GitHub</a>
   &middot; <a href="/llms.txt">llms.txt</a>
-  &middot; <a href="/health">health</a>
 </footer>
 
 </body>
