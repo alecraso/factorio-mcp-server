@@ -98,6 +98,15 @@ npm run lint
 npm test
 ```
 
-No PRs — single maintainer, direct commits to `main`. See
-[DEPLOY.md](DEPLOY.md) for deployment and [PLATFORM_SUPPORT.md](PLATFORM_SUPPORT.md)
-for local-install detection status.
+Single maintainer, but issues and PRs are both welcome — branch protection
+on `main` requires the `build-and-test` check to pass. See
+[DEPLOY.md](DEPLOY.md) for deployment and
+[PLATFORM_SUPPORT.md](PLATFORM_SUPPORT.md) for local-install detection
+status.
+
+## License
+
+MIT — see [LICENSE](LICENSE) — for this project's own code. The vendored
+Factorio data snapshot (`static/data-raw-dump.json`) is derived game data
+with its own provenance and licensing basis, documented separately in
+[static/README.md](static/README.md).
