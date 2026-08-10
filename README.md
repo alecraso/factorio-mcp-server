@@ -35,14 +35,47 @@ Three ways to use this, depending on what you want:
 
 ### 1. Use the hosted instance (no install)
 
-Zero setup — add the public connector:
+Zero setup — this is a public remote MCP server (Streamable HTTP, OAuth with
+dynamic client registration, no API key needed) at
+`https://factorio-mcp-server.fly.dev/mcp`. How to add it depends on your
+client:
 
 - **Claude apps (claude.ai, desktop, mobile):** Settings → Connectors → Add
-  custom connector → `https://factorio-mcp-server.fly.dev/mcp`
+  custom connector → paste the URL.
 - **Claude Code:**
   ```bash
   claude mcp add --transport http factorio https://factorio-mcp-server.fly.dev/mcp
   ```
+- **ChatGPT:** Settings → Apps → Advanced settings → enable Developer mode
+  (Business/Enterprise workspaces may need an admin to allow this first),
+  then Settings → Connectors → Advanced → Add custom connector → paste the
+  URL.
+- **Cursor:** add to `mcp.json` (Settings → Tools & MCP → New MCP Server):
+  ```json
+  { "mcpServers": { "factorio": { "url": "https://factorio-mcp-server.fly.dev/mcp" } } }
+  ```
+- **VS Code (GitHub Copilot Chat, agent mode):** add to `mcp.json` (Command
+  Palette → "MCP: Add Server", or edit directly):
+  ```json
+  { "servers": { "factorio": { "type": "http", "url": "https://factorio-mcp-server.fly.dev/mcp" } } }
+  ```
+- **Windsurf (Cascade):** add to
+  `~/.codeium/windsurf/mcp_config.json`:
+  ```json
+  { "mcpServers": { "factorio": { "serverUrl": "https://factorio-mcp-server.fly.dev/mcp" } } }
+  ```
+- **Gemini CLI:** add to `~/.gemini/settings.json`, then run `/mcp auth factorio`:
+  ```json
+  { "mcpServers": { "factorio": { "httpUrl": "https://factorio-mcp-server.fly.dev/mcp" } } }
+  ```
+
+All of the above trigger a browser OAuth consent step on first connect —
+there's no account or API key to create first. Any other MCP client with
+Streamable HTTP + OAuth support should work the same way by pointing it at
+the URL. Clients without native HTTP transport support (e.g. Zed, as of
+2026) need a local stdio bridge like
+[`mcp-remote`](https://www.npmjs.com/package/mcp-remote) in front of the URL
+instead.
 
 Data comes from a static, pinned-version snapshot rather than a live
 install — see [Data accuracy](#data-accuracy-static-vs-live) below before
