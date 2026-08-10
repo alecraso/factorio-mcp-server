@@ -2,3 +2,7 @@ node_modules/
 dist/
 *.log
 .DS_Store
+
+# Local OAuth store (default OAUTH_DB_PATH) — holds live client
+# registrations/tokens, never belongs in version control.
+data/
