@@ -506,12 +506,15 @@ export function createMcpServer(): McpServer {
       description:
         "What's actually minable/pumpable on a given planet: resource-type prototypes that autoplace " +
         "there (ordinary ore/fluid patches), other autoplaced entities with a minable field (e.g. " +
-        'Vulcanus\'s volcanic rocks, which yield stone/ore but aren\'t data.raw type "resource"), and ' +
-        "fluids pumpable from that planet's tiles (e.g. Vulcanus's lava, Nauvis's water). " +
-        "calculate_production_chain has no concept of planets — a resource or recipe existing in " +
-        "data.raw doesn't mean it's available on the planet you're building for (iron-ore/crude-oil " +
-        "exist in the data but don't spawn on Vulcanus). Call this first and use the results to build " +
-        "calculate_production_chain's recipeSelections toward planet-viable producers.",
+        'Vulcanus\'s volcanic rocks or Gleba\'s stromatolites, which yield stone/ore but aren\'t data.raw ' +
+        'type "resource" — never mining-drill-automatable, informational only, not modeled as a ' +
+        "producer by calculate_production_chain), and fluids pumpable from that planet's tiles (e.g. " +
+        "Vulcanus's lava, Nauvis's water). calculate_production_chain already accepts planetName " +
+        "directly and restricts its own mining/pumping resolution to this same data internally — pass " +
+        "it there rather than manually cross-referencing this tool's output into recipeSelections. Use " +
+        "this tool instead when inspecting/comparing planets directly, or to build an explicit " +
+        "recipeSelections override for a case where the default planet-aware auto-selection isn't the " +
+        "producer you want.",
       inputSchema: {
         planetName: z.string().describe('Planet internal name, e.g. "vulcanus"'),
       },
