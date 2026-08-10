@@ -73,7 +73,8 @@
     overflow-x: auto;
   }
   pre code { background: none; padding: 0; border: none; }
-  table { width: 100%; border-collapse: collapse; margin-top: 1rem; }
+  .table-scroll { overflow-x: auto; margin-top: 1rem; }
+  table { width: 100%; min-width: 32rem; border-collapse: collapse; }
   th, td { text-align: left; padding: 0.5rem 0.6rem; border-bottom: 1px solid var(--border); vertical-align: top; }
   th { color: var(--muted); font-weight: 600; }
   td:first-child { white-space: nowrap; }
@@ -150,6 +151,7 @@
 
 <section class="card">
 <h2>What it can do</h2>
+<div class="table-scroll">
 <table>
   <thead>
     <tr><th>Tool</th><th>What it does</th></tr>
@@ -171,6 +173,7 @@
     <tr><td><code>search_changelog</code></td><td>Search Factorio's version changelog</td></tr>
   </tbody>
 </table>
+</div>
 <p>
   Also included: a <code>factorio://planets</code> resource (all-planet
   resource data precomputed in one call) and a <code>plan_chain</code> prompt
