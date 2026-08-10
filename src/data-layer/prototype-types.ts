@@ -30,6 +30,8 @@ export interface RecipePrototypeShape {
   main_product?: string;
   energy_required?: number;
   enabled?: boolean;
+  /** `"fill-barrel"`/`"empty-barrel"` mark the base game's barrel-logistics recipes (e.g. empty-crude-oil-barrel) — never a genuine producer, see isBarrelLogisticsRecipe in chain.ts. */
+  subgroup?: string;
 }
 
 export interface ModuleEffect {

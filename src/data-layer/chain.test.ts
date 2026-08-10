@@ -158,6 +158,71 @@ const DATA_RAW: DataRaw = {
       results: [{ type: "item", name: "cog", amount: 1, shared_probability: { min: 0, max: 0.25 } }],
       energy_required: 0.03125,
     },
+    // For the barrel-logistics-exclusion tests (#55): mirrors the real
+    // crude-oil-barrel (fill) / empty-crude-oil-barrel (empty) shape —
+    // filling needs the very fluid emptying claims to produce, a genuine
+    // circular dependency rather than a real source, distinct from the
+    // recycling self-reference case (which loops back in one recipe, not two).
+    "goop-user": {
+      categories: ["crafting"],
+      ingredients: [{ type: "fluid", name: "goop", amount: 1 }],
+      results: [{ type: "item", name: "goop-user", amount: 1 }],
+      energy_required: 1,
+    },
+    "fill-goop-barrel": {
+      categories: ["crafting"],
+      subgroup: "fill-barrel",
+      ingredients: [
+        { type: "fluid", name: "goop", amount: 50 },
+        { type: "item", name: "barrel", amount: 1 },
+      ],
+      results: [{ type: "item", name: "goop-barrel", amount: 1 }],
+      energy_required: 1,
+    },
+    "empty-goop-barrel": {
+      categories: ["crafting"],
+      subgroup: "empty-barrel",
+      ingredients: [{ type: "item", name: "goop-barrel", amount: 1 }],
+      results: [
+        { type: "fluid", name: "goop", amount: 50 },
+        { type: "item", name: "barrel", amount: 1 },
+      ],
+      energy_required: 1,
+    },
+    // A genuine (non-barrel) alternate producer, to confirm filtering picks
+    // it over the barrel recipe rather than just falling to "unresolved".
+    "sludge-user": {
+      categories: ["crafting"],
+      ingredients: [{ type: "fluid", name: "sludge", amount: 1 }],
+      results: [{ type: "item", name: "sludge-user", amount: 1 }],
+      energy_required: 1,
+    },
+    "sludge-synthesis": {
+      categories: ["crafting"],
+      ingredients: [{ type: "item", name: "plate", amount: 1 }],
+      results: [{ type: "fluid", name: "sludge", amount: 1 }],
+      energy_required: 1,
+    },
+    "fill-sludge-barrel": {
+      categories: ["crafting"],
+      subgroup: "fill-barrel",
+      ingredients: [
+        { type: "fluid", name: "sludge", amount: 50 },
+        { type: "item", name: "barrel", amount: 1 },
+      ],
+      results: [{ type: "item", name: "sludge-barrel", amount: 1 }],
+      energy_required: 1,
+    },
+    "empty-sludge-barrel": {
+      categories: ["crafting"],
+      subgroup: "empty-barrel",
+      ingredients: [{ type: "item", name: "sludge-barrel", amount: 1 }],
+      results: [
+        { type: "fluid", name: "sludge", amount: 50 },
+        { type: "item", name: "barrel", amount: 1 },
+      ],
+      energy_required: 1,
+    },
   },
   "assembling-machine": {
     "assembler-1": { crafting_speed: 1, crafting_categories: ["crafting"], module_slots: 0, allowed_effects: [] },
@@ -779,4 +844,34 @@ test("recipeSelections can still force a self-referencing recycling recipe expli
   const cog = byKey(result.nodes, "item:cog");
   assert.equal(cog.kind, "recipe");
   assert.equal(cog.recipeName, "cog-recycling");
+});
+
+test("a barrel-fill/empty recipe is never picked when a genuine recipe producer also exists (#55)", async () => {
+  const result = await calculateProductionChain({ recipeName: "sludge-user", targetRatePerSecond: 1 }, deps());
+  const sludge = byKey(result.nodes, "fluid:sludge");
+  assert.equal(sludge.kind, "recipe");
+  assert.equal(sludge.recipeName, "sludge-synthesis");
+  // Excluded from alternateRecipes entirely too, same precedent as a
+  // self-referencing recycling recipe — recipeSelections can still force it.
+  assert.ok(!sludge.alternateRecipes?.includes("empty-sludge-barrel"));
+});
+
+test("barrel-fill/empty is the only candidate and nothing else resolves: flags unresolved with a reason, not a circular producer (#55)", async () => {
+  const result = await calculateProductionChain({ recipeName: "goop-user", targetRatePerSecond: 1 }, deps());
+  const goop = byKey(result.nodes, "fluid:goop");
+  assert.equal(goop.kind, "unresolved");
+  assert.match(goop.unresolvedReason ?? "", /barrel-fill\/empty logistics/);
+  // Only empty-goop-barrel actually produces fluid:goop — fill-goop-barrel
+  // produces the goop-barrel item instead, so it's not a candidate here at all.
+  assert.match(goop.unresolvedReason ?? "", /empty-goop-barrel/);
+});
+
+test("recipeSelections can still force a barrel-fill/empty recipe explicitly (override always trusted) (#55)", async () => {
+  const result = await calculateProductionChain(
+    { recipeName: "goop-user", targetRatePerSecond: 1, recipeSelections: { "fluid:goop": "empty-goop-barrel" } },
+    deps(),
+  );
+  const goop = byKey(result.nodes, "fluid:goop");
+  assert.equal(goop.kind, "recipe");
+  assert.equal(goop.recipeName, "empty-goop-barrel");
 });

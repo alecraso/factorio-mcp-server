@@ -201,6 +201,20 @@ function scoreProducerRecipe(recipe: RecipePrototypeShape, recipeName: string, t
   return 0;
 }
 
+/**
+ * True for the base game's barrel-fill/empty recipes (item-subgroup
+ * "fill-barrel"/"empty-barrel", e.g. crude-oil-barrel/empty-crude-oil-barrel)
+ * — never a genuine producer for the fluid/item they nominally "produce",
+ * since filling a barrel needs the very fluid emptying one claims to produce
+ * (#55). Structurally the same problem the self-referencing-recycling-recipe
+ * filter solves for recycling, just one hop removed: the barrel item itself
+ * has no other source.
+ */
+function isBarrelLogisticsRecipe(dataRaw: DataRaw, recipeName: string): boolean {
+  const recipe = dataRaw.recipe?.[recipeName] as RecipePrototypeShape | undefined;
+  return recipe?.subgroup === "fill-barrel" || recipe?.subgroup === "empty-barrel";
+}
+
 function pickBestProducerRecipe(dataRaw: DataRaw, candidates: string[], targetName: string): string {
   let best = candidates[0];
   let bestScore = -Infinity;
@@ -264,7 +278,13 @@ interface ResolveResult {
     StructureNode,
     "kind" | "recipeName" | "alternateRecipes" | "machine" | "cycleTimeSeconds" | "outputPerCycle" | "byproducts" | "spoilTicks" | "children"
   > | null;
-  /** Set only when `producer` is null and planetContext was given: candidates existed in data.raw but none are available on this planet — distinct from no producer existing at all. */
+  /**
+   * Set only when `producer` is null and there's something more specific to
+   * say than "no producer at all": either planetContext was given and a
+   * candidate exists in data.raw but isn't available on this planet, or
+   * every recipe candidate was barrel-fill/empty logistics (#55), which
+   * never counts as a genuine producer regardless of planet.
+   */
   unresolvedReason?: string;
 }
 
@@ -284,22 +304,23 @@ interface ResolveResult {
  *
  * Mining and tile-pumping both outrank any recipe producer for the same
  * reason: a free/raw physical source shouldn't lose to a recipe that only
- * incidentally produces the same thing — raw resources sometimes have a
- * recipe "producer" that's really just barrel-filling/emptying logistics
- * (crude-oil can come from a pumpjack *or* from emptying a crude-oil-barrel,
- * and the barrel recipes for filling/emptying are mutually circular), and
- * water/heavy-oil have the exact fluid equivalent (empty-water-barrel,
- * empty-heavy-oil-barrel) plus single-result "genuine" manufacturing
- * recipes (ice-melting, simple-coal-liquefaction) that exist specifically
- * as a fallback for when the free tile source isn't available — pumping
- * should still win over those when the tile source *is* available (#46).
- * Spoilage sits below recipes: it's only the default producer when no
- * recipe or resource/tile claims the ingredient first. Recipe and spoilage
- * candidates are always merged into `alternateRecipes` together (whichever
- * producer kind is actually chosen), so either can be forced via
- * recipeSelections the same way — a recycling recipe is never included in
- * that merged list, only in its own alternateRecipes when it's the one
- * actually chosen.
+ * incidentally produces the same thing — water/heavy-oil, for instance, each
+ * have a single-result "genuine" manufacturing recipe (ice-melting,
+ * simple-coal-liquefaction) that exists specifically as a fallback for when
+ * the free tile source isn't available; pumping should still win over those
+ * when the tile source *is* available (#46). Separately, barrel-fill/empty
+ * recipes (crude-oil-barrel, empty-crude-oil-barrel, and their equivalents
+ * for every other barrelable fluid) are excluded from the recipe-candidate
+ * pool entirely rather than merely outranked — filling a barrel needs the
+ * very fluid emptying one claims to produce, so unlike ice-melting they're
+ * never a genuine source at all, not even as a last resort when mining/
+ * pumping aren't available (#55). Spoilage sits below recipes: it's only the
+ * default producer when no recipe or resource/tile claims the ingredient
+ * first. Recipe and spoilage candidates are always merged into
+ * `alternateRecipes` together (whichever producer kind is actually chosen),
+ * so either can be forced via recipeSelections the same way — a recycling
+ * recipe (like an excluded barrel recipe) is never included in that merged
+ * list, only in its own alternateRecipes when it's the one actually chosen.
  *
  * When `planetContext` is given, mining and pumping candidates are
  * restricted to what actually autoplays on that planet — a resource or
@@ -326,7 +347,11 @@ function resolveProducer(
   const producerRecipes = getIngredientProducerIndex(dataRaw).get(key) ?? [];
   const spoilageProducers = getSpoilageProducerIndex(dataRaw).get(key) ?? [];
   const recyclingProducers = getRecyclingProducerIndex(dataRaw).get(key) ?? [];
-  const allProducerCandidates = [...producerRecipes, ...spoilageProducers];
+  // Barrel-fill/empty recipes are excluded from ordinary candidacy (#55) —
+  // producerRecipes itself stays unfiltered so an explicit recipeSelections
+  // override can still force one below, same precedent as the recycling gate.
+  const genuineProducerRecipes = producerRecipes.filter((r) => !isBarrelLogisticsRecipe(dataRaw, r));
+  const allProducerCandidates = [...genuineProducerRecipes, ...spoilageProducers];
   const forced = recipeSelections[key];
   if (forced) {
     if (producerRecipes.includes(forced)) {
@@ -438,15 +463,17 @@ function resolveProducer(
   // only) machine — e.g. metallic-asteroid-crushing, craftable only in the
   // crusher — can never actually be built here, so it's excluded from
   // selection the same way an off-planet resource/tile is above (#54).
-  // allProducerCandidates below stays unfiltered so it's still visible as an
-  // alternate — the exclusion is planet context, not a real invalidity.
+  // allProducerCandidates stays built from genuineProducerRecipes (barrel
+  // exclusion only) so a space-only recipe still surfaces as an alternate —
+  // that exclusion is planet context, not a real invalidity, unlike barrel
+  // logistics above.
   const planetViableProducerRecipes = planetContext
-    ? producerRecipes.filter((candidateName) => {
+    ? genuineProducerRecipes.filter((candidateName) => {
         const candidate = dataRaw.recipe?.[candidateName] as RecipePrototypeShape;
         const categories = candidate.categories ?? [candidate.category ?? "crafting"];
         return isRecipePlanetCompatible(dataRaw, categories);
       })
-    : producerRecipes;
+    : genuineProducerRecipes;
 
   if (planetViableProducerRecipes.length > 0) {
     const chosenName = pickBestProducerRecipe(dataRaw, planetViableProducerRecipes, name);
@@ -500,10 +527,21 @@ function resolveProducer(
     };
   }
 
-  if (planetContext && producerRecipes.length > 0 && planetViableProducerRecipes.length === 0) {
+  // Every recipe candidate was barrel-fill/empty logistics (#55) — not a
+  // genuine source, just circular repackaging of the same fluid/item. Checked
+  // before the planet-specific reason below since this exclusion applies
+  // regardless of planetContext.
+  if (producerRecipes.length > 0 && genuineProducerRecipes.length === 0) {
     return {
       producer: null,
-      unresolvedReason: `"${name}" is produced by [${producerRecipes.join(", ")}], but every one of those is only craftable in a space-platform-only machine — needs an import or an alternate producer on ${planetContext.planetName}.`,
+      unresolvedReason: `"${name}" is only producible via barrel-fill/empty logistics ([${producerRecipes.join(", ")}]), which needs an existing supply of the same fluid rather than being a genuine source — needs an import or an alternate producer.`,
+    };
+  }
+
+  if (planetContext && genuineProducerRecipes.length > 0 && planetViableProducerRecipes.length === 0) {
+    return {
+      producer: null,
+      unresolvedReason: `"${name}" is produced by [${genuineProducerRecipes.join(", ")}], but every one of those is only craftable in a space-platform-only machine — needs an import or an alternate producer on ${planetContext.planetName}.`,
     };
   }
 
