@@ -5,83 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>factorio-mcp-server</title>
 <meta name="description" content="An MCP server that gives an LLM assistant accurate, current Factorio data: recipes, prototypes, API docs, production-ratio math, blueprint import, and mod listings." />
-<style>
-  :root {
-    color-scheme: light dark;
-    --fg: #1b1b1b;
-    --bg: #ffffff;
-    --card-bg: #f6f7f9;
-    --muted: #5b5b5b;
-    --border: #ddd;
-    --code-bg: #eceef1;
-    --link: #0554b3;
-    --shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 8px 24px rgba(15, 23, 42, 0.04);
-  }
-  @media (prefers-color-scheme: dark) {
-    :root {
-      --fg: #e8e8e8;
-      --bg: #14161a;
-      --card-bg: #1a1d22;
-      --muted: #a0a0a0;
-      --border: #33363c;
-      --code-bg: #20232a;
-      --link: #7fb3ff;
-      --shadow: 0 1px 0 rgba(255, 255, 255, 0.02), 0 8px 24px rgba(0, 0, 0, 0.35);
-    }
-  }
-  * { box-sizing: border-box; }
-  body {
-    margin: 0 auto;
-    padding: 2.5rem 1.25rem 4rem;
-    max-width: 46rem;
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-    line-height: 1.55;
-    color: var(--fg);
-    background: var(--bg);
-  }
-  h1 { margin-bottom: 0.25rem; font-size: 1.75rem; }
-  .tagline { color: var(--muted); margin-top: 0; }
-  .card {
-    margin-top: 1.75rem;
-    background: var(--card-bg);
-    border: 1px solid var(--border);
-    border-radius: 12px;
-    padding: 1.75rem 1.75rem 2rem;
-    box-shadow: var(--shadow);
-  }
-  h2 { margin: 0 0 1.25rem; font-size: 1.2rem; }
-  h2::after {
-    content: "";
-    display: block;
-    width: 2.5rem;
-    height: 3px;
-    margin-top: 0.5rem;
-    background: var(--link);
-    border-radius: 2px;
-  }
-  a { color: var(--link); }
-  code, pre {
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-    font-size: 0.9em;
-  }
-  code { background: var(--code-bg); padding: 0.15em 0.4em; border-radius: 4px; }
-  pre {
-    background: var(--code-bg);
-    border: 1px solid var(--border);
-    padding: 0.9rem 1rem;
-    border-radius: 6px;
-    overflow-x: auto;
-  }
-  pre code { background: none; padding: 0; border: none; }
-  .table-scroll { overflow-x: auto; margin-top: 1rem; }
-  table { width: 100%; min-width: 32rem; border-collapse: collapse; }
-  th, td { text-align: left; padding: 0.5rem 0.6rem; border-bottom: 1px solid var(--border); vertical-align: top; }
-  th { color: var(--muted); font-weight: 600; }
-  td:first-child { white-space: nowrap; }
-  ul { padding-left: 1.25rem; margin-bottom: 0; }
-  li + li { margin-top: 0.5rem; }
-  footer { margin-top: 2.5rem; color: var(--muted); font-size: 0.85em; }
-</style>
+<link rel="stylesheet" href="/site.css" />
 </head>
 <body>
 
@@ -166,6 +90,7 @@
     <tr><td><code>calculate_production_chain</code></td><td>Full recursive production chain down to raw resources, for a target output rate</td></tr>
     <tr><td><code>list_recipes_consuming</code></td><td>What consumes a given item/fluid as an ingredient</td></tr>
     <tr><td><code>list_recipes_made_in</code></td><td>Every recipe craftable in a given machine</td></tr>
+    <tr><td><code>list_spoilage_chains</code></td><td>What spoils into what (e.g. Gleba's iron-bacteria -> iron-ore)</td></tr>
     <tr><td><code>list_prototypes_of_type</code></td><td>Every prototype name of a given type</td></tr>
     <tr><td><code>list_planet_resources</code></td><td>What's actually minable/pumpable on a given planet</td></tr>
     <tr><td><code>fetch_blueprint</code> / <code>decode_blueprint</code> / <code>encode_blueprint</code></td><td>Blueprint import from factorioprints.com/factoriobin.com, and raw string &lt;-&gt; JSON conversion</td></tr>
@@ -193,6 +118,7 @@
 
 <footer>
   <a href="https://github.com/alecraso/factorio-mcp-server">Source on GitHub</a>
+  &middot; <a href="/docs">Docs</a>
   &middot; <a href="/llms.txt">llms.txt</a>
 </footer>
 

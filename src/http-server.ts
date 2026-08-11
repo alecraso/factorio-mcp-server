@@ -17,6 +17,11 @@ import { PublicAutoApproveOAuthProvider } from "./oauth-provider.js";
 const STATIC_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "static");
 const LLMS_TXT = readFileSync(join(STATIC_DIR, "llms.txt"), "utf8");
 const HOMEPAGE_HTML = readFileSync(join(STATIC_DIR, "homepage.html"), "utf8");
+const SITE_CSS = readFileSync(join(STATIC_DIR, "site.css"), "utf8");
+
+// Generated at build time from README.md by src/scripts/build-docs.ts (#63)
+// — a sibling of this compiled file in dist/, not under static/.
+const DOCS_HTML = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "docs.html"), "utf8");
 
 export interface StartHttpServerOptions {
   port: number;
@@ -126,6 +131,18 @@ export function startHttpServer(options: StartHttpServerOptions): void {
   // raw "Cannot GET /" — this explains what the service is instead (#34).
   app.get("/", (_req, res) => {
     res.type("html").send(HOMEPAGE_HTML);
+  });
+
+  // Shared styling for the homepage and /docs — one file so the two pages
+  // can't visually drift apart the way their content used to (#63).
+  app.get("/site.css", (_req, res) => {
+    res.type("text/css").send(SITE_CSS);
+  });
+
+  // Full README, rendered to HTML at build time rather than hand-duplicated
+  // — see src/scripts/build-docs.ts (#63).
+  app.get("/docs", (_req, res) => {
+    res.type("html").send(DOCS_HTML);
   });
 
   const requireAuth = requireBearerAuth({
