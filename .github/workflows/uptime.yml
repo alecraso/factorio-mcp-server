@@ -1,6 +1,7 @@
 name: Uptime
 
-# External uptime check for the Fly apps (#25). Opens an `uptime-alert` issue
+# External uptime check for the Fly apps (#25) and the game server's saves
+# volume (#13: disk usage and daily snapshots). Opens an `uptime-alert` issue
 # assigned to the repo owner when a check fails (GitHub notifies them), and
 # closes it on recovery. See src/scripts/uptime-check.ts.
 on:

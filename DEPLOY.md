@@ -90,6 +90,18 @@ has an open issue stay silent.
 | `mcp-health` | `GET https://factorio-mcp-server.fly.dev/health` → 200 |
 | `mcp-endpoint` | unauthenticated `POST /mcp` → 401 (Express and the OAuth guard are up) |
 | `companion` | the `factorio-companion` Machine is stopped or idle, **or** it is started and `GET /status` → 200 |
+| `saves-volume-usage` | the `factorio_data` volume's filesystem is under 80% full (`VOLUME_MAX_USED`) |
+| `saves-volume-snapshots` | the newest `factorio_data` snapshot didn't fail, and a completed one is under 36h old (`SNAPSHOT_MAX_AGE_HOURS`) |
+
+The two saves-volume checks (#13) read the Fly volumes API too, so they
+never wake the game server either. Fly reports a volume's disk usage only
+while its Machine runs (the block counts read 0 when it's stopped), so the
+usage check runs while the companion is started and is skipped otherwise,
+leaving any open alert open. Saves only grow while the game runs, so this
+misses only a session shorter than one check (~10 minutes). Snapshots are
+taken daily (about 03:55 UTC) whether or not the Machine runs, so 36h means
+one missed snapshot plus slack. If usage alerts, grow the volume with
+`fly volumes extend <vol> -s 2 -a factorio-companion` or delete old saves.
 
 The companion is never probed over HTTP while it's stopped. Fly's proxy
 starts the Machine for any request, so a scheduled probe would keep the game
@@ -115,6 +127,5 @@ forces a failure.
 Caveats: GitHub disables scheduled workflows in a public repo after 60 days
 without a commit (it emails a warning first). If the check itself crashes,
 for example because of a GitHub API error, the run fails, and GitHub emails
-whoever last edited the cron. New checks (such as #13's saves-volume check)
-return a `CheckResult` and go through `syncAlertIssues` in
+whoever last edited the cron. New checks return a `CheckResult` and go through `syncAlertIssues` in
 `src/alerts/github-issues.ts`.
