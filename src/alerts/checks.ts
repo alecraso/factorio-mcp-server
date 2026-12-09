@@ -42,6 +42,10 @@ export async function checkHttpStatus(
 // somewhere": not an outage. Anything outside these plus "started" is.
 const IDLE_OR_TRANSIENT_STATES = new Set(["stopped", "suspended", "created", "starting", "stopping", "replacing", "updating"]);
 
+// `fly tokens create` prints tokens with their scheme ("FlyV1 fm2_..."); older
+// `fly auth token` output is bare and goes out as a Bearer token.
+export const flyAuthorization = (token: string): string => (/^\S+ \S/.test(token.trim()) ? token.trim() : `Bearer ${token.trim()}`);
+
 /**
  * The companion (game server + bridge) stops its own Machine after 15 idle
  * minutes, and Fly's proxy starts it again on any HTTP request — so probing
@@ -62,7 +66,7 @@ export async function checkIdlingFlyApp(
   try {
     const res = await timedFetch(
       `https://api.machines.dev/v1/apps/${spec.app}/machines`,
-      { headers: { authorization: `Bearer ${spec.flyToken}` } },
+      { headers: { authorization: flyAuthorization(spec.flyToken) } },
       ctx,
     );
     if (!res.ok) {

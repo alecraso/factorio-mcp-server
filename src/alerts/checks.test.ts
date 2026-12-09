@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { checkHttpStatus, checkIdlingFlyApp, withRetries } from "./checks.js";
+import { checkHttpStatus, checkIdlingFlyApp, flyAuthorization, withRetries } from "./checks.js";
 import type { CheckResult } from "./github-issues.js";
 
 function routes(table: Record<string, () => Response>) {
@@ -91,4 +91,9 @@ test("withRetries stops at the first pass and reports the last failure otherwise
   const stillDown = await withRetries(async () => fail, 3, 30_000, noSleep);
   assert.equal(stillDown?.ok, false);
   assert.match(String(stillDown?.detail), /failed 3 attempts, 30s apart/);
+});
+
+test("flyAuthorization keeps a token's own FlyV1 scheme and prefixes a bare one with Bearer", () => {
+  assert.equal(flyAuthorization("FlyV1 fm2_abc,fm2_def"), "FlyV1 fm2_abc,fm2_def");
+  assert.equal(flyAuthorization("fo1_abc\n"), "Bearer fo1_abc");
 });

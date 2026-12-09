@@ -98,9 +98,14 @@ Fly Machines API instead. It is skipped until a read-only token is
 configured:
 
 ```bash
-fly tokens create readonly personal --name github-uptime   # personal = the org that owns factorio-companion
-gh secret set FLY_READONLY_TOKEN -R alecraso/factorio-mcp-server   # paste the token
+# "personal" is the org that owns factorio-companion. The token includes its
+# "FlyV1 " prefix; piping it in keeps the whole string and keeps it off screen.
+fly tokens create readonly --org personal --name github-uptime --expiry 8760h \
+  | gh secret set FLY_READONLY_TOKEN -R alecraso/factorio-mcp-server
 ```
+
+When the token expires after a year, the companion check opens an alert
+quoting the Fly API's 401. Run the same command again to renew it.
 
 To test: run the workflow manually (Actions → Uptime → Run workflow), or run
 `npm run build && node dist/scripts/uptime-check.js` locally. Without
