@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import type { Server } from "node:http";
 import express, { type Request, type Response } from "express";
 import cors from "cors";
 import { rateLimit } from "express-rate-limit";
@@ -63,7 +64,7 @@ function logLine(fields: Record<string, unknown>): void {
   console.error(JSON.stringify({ time: new Date().toISOString(), ...fields }));
 }
 
-export function startHttpServer(options: StartHttpServerOptions): void {
+export function startHttpServer(options: StartHttpServerOptions): Server {
   const path = options.path ?? "/mcp";
   const issuerUrl = new URL(options.publicUrl);
   const resourceServerUrl = new URL(path, options.publicUrl);
@@ -173,7 +174,7 @@ export function startHttpServer(options: StartHttpServerOptions): void {
   // environments that Fly's own deploy smoke-check flagged this app as
   // "not listening on the expected address" despite actually being
   // reachable — binding explicitly removes the ambiguity outright.
-  app.listen(options.port, "0.0.0.0", () => {
+  return app.listen(options.port, "0.0.0.0", () => {
     console.error(`factorio-mcp-server listening on ${options.publicUrl}${path} (OAuth required; issuer ${issuerUrl.toString()})`);
   });
 }
