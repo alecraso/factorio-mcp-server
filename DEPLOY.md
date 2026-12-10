@@ -73,3 +73,48 @@ curl https://<your-app>.fly.dev/health
 Then add it as a remote connector in Claude and confirm the OAuth flow
 completes and a data tool (e.g. `lookup_recipe`) returns
 `source.kind: "static"`.
+
+## Uptime alerting
+
+`.github/workflows/uptime.yml` runs `src/scripts/uptime-check.ts` about every
+10 minutes (GitHub delays scheduled runs under load, so expect 10–20 min to
+detect an outage). A check must fail 3 times, 30 s apart, before it alerts.
+On failure it opens one issue per check, labelled `uptime-alert` and assigned
+to the repo owner, which reaches them as a GitHub notification (email, and push
+if the GitHub mobile app is installed). When the check passes again it
+comments on the issue and closes it. Further failures of a check that already
+has an open issue stay silent.
+
+| Check | Passes when |
+| --- | --- |
+| `mcp-health` | `GET https://factorio-mcp-server.fly.dev/health` → 200 |
+| `mcp-endpoint` | unauthenticated `POST /mcp` → 401 (Express and the OAuth guard are up) |
+| `companion` | the `factorio-companion` Machine is stopped or idle, **or** it is started and `GET /status` → 200 |
+
+The companion is never probed over HTTP while it's stopped. Fly's proxy
+starts the Machine for any request, so a scheduled probe would keep the game
+server running around the clock. The check reads the Machine's state from the
+Fly Machines API instead. It is skipped until a read-only token is
+configured:
+
+```bash
+# "personal" is the org that owns factorio-companion. The token includes its
+# "FlyV1 " prefix; piping it in keeps the whole string and keeps it off screen.
+fly tokens create readonly --org personal --name github-uptime --expiry 8760h \
+  | gh secret set FLY_READONLY_TOKEN -R alecraso/factorio-mcp-server
+```
+
+When the token expires after a year, the companion check opens an alert
+quoting the Fly API's 401. Run the same command again to renew it.
+
+To test: run the workflow manually (Actions → Uptime → Run workflow), or run
+`npm run build && node dist/scripts/uptime-check.js` locally. Without
+`GITHUB_TOKEN` it only prints results. `MCP_URL=https://factorio-mcp-server.fly.dev/nope`
+forces a failure.
+
+Caveats: GitHub disables scheduled workflows in a public repo after 60 days
+without a commit (it emails a warning first). If the check itself crashes,
+for example because of a GitHub API error, the run fails, and GitHub emails
+whoever last edited the cron. New checks (such as #13's saves-volume check)
+return a `CheckResult` and go through `syncAlertIssues` in
+`src/alerts/github-issues.ts`.
