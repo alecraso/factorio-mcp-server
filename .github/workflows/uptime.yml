@@ -1,0 +1,42 @@
+name: Uptime
+
+# External uptime check for the Fly apps (#25). Opens an `uptime-alert` issue
+# assigned to the repo owner when a check fails (GitHub notifies them), and
+# closes it on recovery. See src/scripts/uptime-check.ts.
+on:
+  schedule:
+    # GitHub runs scheduled workflows late under load (often 5-15 min), so
+    # this is "roughly every 10 minutes", not a hard SLA.
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: uptime
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+      # tsc only — the docs page build step isn't needed to run the check.
+      - run: npx tsc -p tsconfig.json
+      - run: node dist/scripts/uptime-check.js
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ALERT_ASSIGNEE: ${{ github.repository_owner }}
+          # Read-only Fly token for the companion's Machine state; the
+          # companion check is skipped until it's set (see DEPLOY.md).
+          FLY_READONLY_TOKEN: ${{ secrets.FLY_READONLY_TOKEN }}
