@@ -15,6 +15,8 @@ export interface CheckResult {
   ok: boolean;
   /** What was observed — the issue body / recovery comment. */
   detail: string;
+  /** Issue title prefix when it fails; "Down" unless the check isn't about an outage (e.g. "Nearly full"). */
+  headline?: string;
 }
 
 export interface AlertIssueOptions {
@@ -87,7 +89,7 @@ export async function syncAlertIssues(results: CheckResult[], options: AlertIssu
     const existing = openByKey.get(result.key);
     if (!result.ok && existing === undefined) {
       const created = await gh<{ number: number }>("POST", `/repos/${options.repo}/issues`, {
-        title: `🚨 Down: ${result.name}`,
+        title: `🚨 ${result.headline ?? "Down"}: ${result.name}`,
         body: `${markerFor(result.key)}\n**${result.name}** failed its check.\n\n${result.detail}\n\nThis issue closes itself when the check passes again.`,
         labels: [label],
         ...(options.assignee ? { assignees: [options.assignee] } : {}),
