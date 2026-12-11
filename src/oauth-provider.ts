@@ -4,6 +4,7 @@ import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { Response } from "express";
 import type { OAuthServerProvider, AuthorizationParams } from "@modelcontextprotocol/sdk/server/auth/provider.js";
+import { InvalidGrantError, InvalidTokenError } from "@modelcontextprotocol/sdk/server/auth/errors.js";
 import type { OAuthRegisteredClientsStore } from "@modelcontextprotocol/sdk/server/auth/clients.js";
 import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js";
 import type {
@@ -122,7 +123,7 @@ export class PublicAutoApproveOAuthProvider implements OAuthServerProvider {
   async challengeForAuthorizationCode(client: OAuthClientInformationFull, authorizationCode: string): Promise<string> {
     const stored = this.codes.get(authorizationCode);
     if (!stored || stored.clientId !== client.client_id) {
-      throw new Error("Unknown or expired authorization code");
+      throw new InvalidGrantError("Unknown or expired authorization code");
     }
     return stored.codeChallenge;
   }
@@ -130,7 +131,7 @@ export class PublicAutoApproveOAuthProvider implements OAuthServerProvider {
   async exchangeAuthorizationCode(client: OAuthClientInformationFull, authorizationCode: string): Promise<OAuthTokens> {
     const stored = this.codes.get(authorizationCode);
     if (!stored || stored.clientId !== client.client_id) {
-      throw new Error("Unknown or expired authorization code");
+      throw new InvalidGrantError("Unknown or expired authorization code");
     }
     this.codes.delete(authorizationCode);
     return this.issueTokens(client.client_id, stored.scopes, stored.resource);
@@ -144,17 +145,21 @@ export class PublicAutoApproveOAuthProvider implements OAuthServerProvider {
   ): Promise<OAuthTokens> {
     const stored = this.readToken("oauth_refresh_tokens", refreshToken);
     if (!stored || stored.clientId !== client.client_id) {
-      throw new Error("Invalid refresh token");
+      throw new InvalidGrantError("Invalid refresh token");
     }
     return this.issueTokens(client.client_id, scopes ?? stored.scopes, resource ?? stored.resource);
   }
 
+  // Must throw the SDK's OAuth error types, not plain Errors: requireBearerAuth
+  // and the /token handler turn anything else into a 500, which a client reads
+  // as "server broken" rather than "re-authenticate" — an unknown token then
+  // fails forever instead of prompting a refresh or reconnect (#12).
   async verifyAccessToken(token: string): Promise<AuthInfo> {
     const stored = this.readToken("oauth_access_tokens", token);
-    if (!stored) throw new Error("Invalid access token");
+    if (!stored) throw new InvalidTokenError("Invalid access token");
     if (stored.expiresAt < Date.now() / 1000) {
       this.db.prepare("DELETE FROM oauth_access_tokens WHERE token = ?").run(token);
-      throw new Error("Access token expired");
+      throw new InvalidTokenError("Access token expired");
     }
     return { token, clientId: stored.clientId, scopes: stored.scopes, expiresAt: stored.expiresAt, resource: stored.resource };
   }
